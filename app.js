@@ -1618,6 +1618,38 @@ function renderTreino() {
     });
   });
 
+  // Gesto de arrastar (swipe) no card de foco: direita -> próximo, esquerda -> anterior
+  const focusCardEl = panel.querySelector(".focus-card");
+  if (focusCardEl && exercises.length > 1) {
+    let swipeStartX = 0;
+    let swipeStartY = 0;
+    let swipeStartTime = 0;
+    let swipeIgnored = false;
+    focusCardEl.addEventListener("touchstart", (e) => {
+      if (e.touches.length !== 1) { swipeIgnored = true; return; }
+      const target = e.target;
+      swipeIgnored = Boolean(target && target.closest("input, textarea, select, button"));
+      if (swipeIgnored) return;
+      swipeStartX = e.touches[0].clientX;
+      swipeStartY = e.touches[0].clientY;
+      swipeStartTime = Date.now();
+    }, { passive: true });
+    focusCardEl.addEventListener("touchend", (e) => {
+      if (swipeIgnored || !e.changedTouches.length) return;
+      const dx = e.changedTouches[0].clientX - swipeStartX;
+      const dy = e.changedTouches[0].clientY - swipeStartY;
+      const dt = Date.now() - swipeStartTime;
+      if (dt > 700 || Math.abs(dx) < 65 || Math.abs(dx) <= Math.abs(dy) * 1.35) return;
+      if (dx > 0 && focusExIdx < exercises.length - 1) {
+        focusExIdx += 1;
+        renderTreino();
+      } else if (dx < 0 && focusExIdx > 0) {
+        focusExIdx -= 1;
+        renderTreino();
+      }
+    }, { passive: true });
+  }
+
   // Botões do timer único de descanso
   const btnRestMinus = panel.querySelector("#btnRestMinus15");
   if (btnRestMinus) btnRestMinus.addEventListener("click", () => adjustRestTimer(-15));
@@ -1802,6 +1834,24 @@ function renderTreino() {
     const exKey = row.dataset.exKey;
     const idx = Number(row.dataset.setIdx);
     row.querySelectorAll("input[data-field]").forEach((inp) => {
+      if (inp.dataset.field === "reps") {
+        inp.addEventListener("focus", () => {
+          inp.dataset.prevVal = inp.value;
+          inp.dataset.prevPlaceholder = inp.placeholder;
+          if (inp.value !== "") {
+            inp.placeholder = inp.value;
+            inp.value = "";
+          }
+        });
+        inp.addEventListener("blur", () => {
+          if (inp.value === "" && inp.dataset.prevVal) {
+            inp.value = inp.dataset.prevVal;
+          }
+          if (inp.dataset.prevPlaceholder !== undefined) {
+            inp.placeholder = inp.dataset.prevPlaceholder;
+          }
+        });
+      }
       inp.addEventListener("input", () => {
         if (!session.logs[exKey] || !session.logs[exKey][idx]) return;
         session.logs[exKey][idx][inp.dataset.field] = inp.value;
