@@ -3019,23 +3019,341 @@ function deleteCurrentStudent() {
   showToast("Aluno excluído.");
 }
 
+// =============================================================================
+// GESTÃO DE ALUNOS & BACKUP (GOOGLE DRIVE 1 CLIQUE + JSON LOCAL)
+// =============================================================================
+const DRIVE_CFG_KEY = "df_ficha_drive_cfg_v1";
+const DRIVE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+let driveAccessToken = null;
+let driveTokenExpiresAt = 0;
+let driveTokenClient = null;
+let driveGisPromise = null;
+let driveBusy = false;
+
+function getDriveConfig() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(DRIVE_CFG_KEY) || "{}");
+    return {
+      clientId: String(raw.clientId || "").trim(),
+      folderName: String(raw.folderName || "Backup Meu Treino").trim() || "Backup Meu Treino",
+      folderId: String(raw.folderId || "").trim(),
+      lastDriveBackupAt: String(raw.lastDriveBackupAt || ""),
+      lastFileName: String(raw.lastFileName || ""),
+    };
+  } catch (_) {
+    return { clientId: "", folderName: "Backup Meu Treino", folderId: "", lastDriveBackupAt: "", lastFileName: "" };
+  }
+}
+
+function saveDriveConfig(cfg) {
+  try {
+    localStorage.setItem(DRIVE_CFG_KEY, JSON.stringify(cfg));
+  } catch (_) {}
+}
+
+function isDriveConfigured() {
+  const cfg = getDriveConfig();
+  return Boolean(cfg.clientId && cfg.folderId);
+}
+
+function formatBackupFileName(date = new Date()) {
+  const dd = String(date.getDate()).padStart(2, "0");
+  const mm = String(date.getMonth() + 1).padStart(2, "0");
+  const yyyy = date.getFullYear();
+  const hh = String(date.getHours()).padStart(2, "0");
+  const min = String(date.getMinutes()).padStart(2, "0");
+  return `meu-treino-backup_${dd}-${mm}-${yyyy}_${hh}h${min}.json`;
+}
+
+function formatPtBrDateTime(iso) {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const yyyy = d.getFullYear();
+  const hh = String(d.getHours()).padStart(2, "0");
+  const min = String(d.getMinutes()).padStart(2, "0");
+  return `${dd}/${mm}/${yyyy} às ${hh}:${min}`;
+}
+
+function loadGoogleIdentityScript() {
+  if (window.google && window.google.accounts && window.google.accounts.oauth2) {
+    return Promise.resolve();
+  }
+  if (driveGisPromise) return driveGisPromise;
+  driveGisPromise = new Promise((resolve, reject) => {
+    const s = document.createElement("script");
+    s.src = "https://accounts.google.com/gsi/client";
+    s.async = true;
+    s.defer = true;
+    s.onload = () => resolve();
+    s.onerror = () => {
+      driveGisPromise = null;
+      reject(new Error("Não foi possível carregar o login do Google (verifique a internet)."));
+    };
+    document.head.appendChild(s);
+  });
+  return driveGisPromise;
+}
+
+async function ensureDriveToken(clientId, forcePrompt = false) {
+  if (!clientId) throw new Error("Informe o OAuth Client ID do Google Cloud.");
+  if (!forcePrompt && driveAccessToken && Date.now() < driveTokenExpiresAt - 60000) {
+    return driveAccessToken;
+  }
+  await loadGoogleIdentityScript();
+  return new Promise((resolve, reject) => {
+    try {
+      driveTokenClient = window.google.accounts.oauth2.initTokenClient({
+        client_id: clientId,
+        scope: DRIVE_SCOPE,
+        callback: (resp) => {
+          if (!resp || resp.error) {
+            reject(new Error(resp?.error_description || resp?.error || "Autorização cancelada."));
+            return;
+          }
+          driveAccessToken = resp.access_token;
+          const expiresSec = Number(resp.expires_in) || 3500;
+          driveTokenExpiresAt = Date.now() + expiresSec * 1000;
+          resolve(driveAccessToken);
+        },
+        error_callback: () => reject(new Error("Janela de login do Google fechada ou bloqueada.")),
+      });
+      driveTokenClient.requestAccessToken({ prompt: forcePrompt ? "consent" : "" });
+    } catch (err) {
+      reject(err);
+    }
+  });
+}
+
+async function findOrCreateDriveFolder(token, folderName) {
+  const safeName = folderName.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  const q = `mimeType = 'application/vnd.google-apps.folder' and name = '${safeName}' and trashed = false`;
+  const searchRes = await fetch(
+    `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name)&spaces=drive`,
+    { headers: { Authorization: `Bearer ${token}` } }
+  );
+  if (!searchRes.ok) throw new Error("Erro ao procurar a pasta no Google Drive.");
+  const searchData = await searchRes.json();
+  if (searchData.files && searchData.files.length > 0) {
+    return searchData.files[0].id;
+  }
+  const createRes = await fetch("https://www.googleapis.com/drive/v3/files", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      name: folderName,
+      mimeType: "application/vnd.google-apps.folder",
+    }),
+  });
+  if (!createRes.ok) throw new Error("Erro ao criar a pasta no Google Drive.");
+  const created = await createRes.json();
+  return created.id;
+}
+
+async function uploadFileToDriveFolder(token, folderId, fileName, jsonString) {
+  const metadata = {
+    name: fileName,
+    parents: [folderId],
+    mimeType: "application/json",
+  };
+  const form = new FormData();
+  form.append("metadata", new Blob([JSON.stringify(metadata)], { type: "application/json" }));
+  form.append("file", new Blob([jsonString], { type: "application/json" }));
+
+  const res = await fetch("https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&fields=id,name", {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+    body: form,
+  });
+  return res;
+}
+
+function renderDriveModal() {
+  const statusEl = document.getElementById("driveStatusBox");
+  const clientInput = document.getElementById("driveClientIdInput");
+  const folderInput = document.getElementById("driveFolderNameInput");
+  const sendBtn = document.getElementById("btnDriveSendNow");
+  const disconnectBtn = document.getElementById("btnDriveDisconnect");
+  if (!statusEl) return;
+
+  const cfg = getDriveConfig();
+  if (clientInput && document.activeElement !== clientInput) clientInput.value = cfg.clientId;
+  if (folderInput && document.activeElement !== folderInput) folderInput.value = cfg.folderName;
+
+  const lastLocal = (() => {
+    try { return localStorage.getItem(LAST_BACKUP_KEY) || ""; } catch (_) { return ""; }
+  })();
+  const nextName = formatBackupFileName();
+
+  if (cfg.clientId && cfg.folderId) {
+    statusEl.className = "drive-status-box ok";
+    const folderUrl = `https://drive.google.com/drive/folders/${encodeURIComponent(cfg.folderId)}`;
+    const lastDriveTxt = cfg.lastDriveBackupAt
+      ? `Último envio pro Drive: <strong>${esc(formatPtBrDateTime(cfg.lastDriveBackupAt))}</strong>`
+      : "Nenhum envio pro Drive ainda.";
+    const lastFileTxt = cfg.lastFileName ? `<div>Arquivo: <strong>${esc(cfg.lastFileName)}</strong></div>` : "";
+    statusEl.innerHTML = `
+      <div>Pasta conectada: <strong>${esc(cfg.folderName)}</strong> · <a href="${folderUrl}" target="_blank" rel="noopener">Abrir no Drive</a></div>
+      <div>${lastDriveTxt}</div>
+      ${lastFileTxt}
+      <div>Próximo arquivo: <strong>${esc(nextName)}</strong></div>
+    `;
+    if (sendBtn) {
+      sendBtn.disabled = driveBusy;
+      sendBtn.textContent = driveBusy ? "Enviando pro Drive..." : "☁️ Enviar backup pro Drive agora";
+    }
+    if (disconnectBtn) disconnectBtn.hidden = false;
+  } else {
+    statusEl.className = "drive-status-box";
+    const lastLocalTxt = lastLocal ? `<div>Último backup local: <strong>${esc(formatPtBrDateTime(lastLocal))}</strong></div>` : "";
+    statusEl.innerHTML = `
+      <div><strong>Google Drive ainda não conectado.</strong></div>
+      <div>Cole seu Client ID abaixo e clique em <strong>Conectar e preparar pasta</strong> uma única vez.</div>
+      ${lastLocalTxt}
+      <div>Formato dos arquivos: <strong>${esc(nextName)}</strong></div>
+    `;
+    if (sendBtn) {
+      sendBtn.disabled = true;
+      sendBtn.textContent = "☁️ Conecte o Google Drive abaixo primeiro";
+    }
+    if (disconnectBtn) disconnectBtn.hidden = !cfg.clientId && !cfg.folderId;
+  }
+}
+
+function openDriveBackupModal() {
+  const modal = document.getElementById("driveBackupModal");
+  if (!modal) return;
+  renderDriveModal();
+  modal.hidden = false;
+}
+
+async function connectAndPrepareDriveFolder() {
+  if (driveBusy) return;
+  const clientInput = document.getElementById("driveClientIdInput");
+  const folderInput = document.getElementById("driveFolderNameInput");
+  const clientId = (clientInput?.value || "").trim();
+  const folderName = (folderInput?.value || "Backup Meu Treino").trim() || "Backup Meu Treino";
+
+  if (!clientId) {
+    showToast("Cole o OAuth Client ID do Google Cloud primeiro.");
+    if (clientInput) clientInput.focus();
+    return;
+  }
+
+  driveBusy = true;
+  renderDriveModal();
+  try {
+    const token = await ensureDriveToken(clientId, true);
+    const folderId = await findOrCreateDriveFolder(token, folderName);
+    const cfg = getDriveConfig();
+    cfg.clientId = clientId;
+    cfg.folderName = folderName;
+    cfg.folderId = folderId;
+    saveDriveConfig(cfg);
+    showToast(`Pasta "${folderName}" conectada!`);
+  } catch (err) {
+    showToast(err?.message || "Falha ao conectar no Google Drive.");
+  } finally {
+    driveBusy = false;
+    renderDriveModal();
+    updateBackupStatusPill();
+  }
+}
+
+async function uploadBackupToDrive() {
+  if (driveBusy) return;
+  const cfg = getDriveConfig();
+  if (!cfg.clientId || !cfg.folderId) {
+    openDriveBackupModal();
+    return;
+  }
+  if (!navigator.onLine) {
+    showToast("Sem internet. Use 'Baixar JSON local' no modal de Backup.");
+    return;
+  }
+
+  driveBusy = true;
+  setSyncStatus("saving", "Enviando pro Drive...");
+  renderDriveModal();
+  try {
+    let token = await ensureDriveToken(cfg.clientId, false);
+    const fileName = formatBackupFileName();
+    const jsonString = JSON.stringify(state, null, 2);
+
+    let res = await uploadFileToDriveFolder(token, cfg.folderId, fileName, jsonString);
+    if (res.status === 401) {
+      driveAccessToken = null;
+      token = await ensureDriveToken(cfg.clientId, true);
+      res = await uploadFileToDriveFolder(token, cfg.folderId, fileName, jsonString);
+    }
+    if (res.status === 404) {
+      // Pasta antiga foi apagada/movida — cria ou localiza de novo pelo nome
+      cfg.folderId = await findOrCreateDriveFolder(token, cfg.folderName);
+      saveDriveConfig(cfg);
+      res = await uploadFileToDriveFolder(token, cfg.folderId, fileName, jsonString);
+    }
+    if (!res.ok) {
+      throw new Error(`Erro ao enviar pro Drive (HTTP ${res.status}).`);
+    }
+
+    const nowIso = new Date().toISOString();
+    cfg.lastDriveBackupAt = nowIso;
+    cfg.lastFileName = fileName;
+    saveDriveConfig(cfg);
+    try { localStorage.setItem(LAST_BACKUP_KEY, nowIso); } catch (_) {}
+    showToast(`Backup enviado: ${fileName}`);
+  } catch (err) {
+    showToast(err?.message || "Não foi possível enviar o backup pro Drive.");
+  } finally {
+    driveBusy = false;
+    renderDriveModal();
+    updateBackupStatusPill();
+  }
+}
+
+function disconnectDrive() {
+  driveAccessToken = null;
+  driveTokenExpiresAt = 0;
+  saveDriveConfig({ clientId: "", folderName: "Backup Meu Treino", folderId: "", lastDriveBackupAt: "", lastFileName: "" });
+  showToast("Google Drive desconectado deste aparelho.");
+  renderDriveModal();
+  updateBackupStatusPill();
+}
+
+function handleBackupButtonClick() {
+  if (isDriveConfigured()) {
+    uploadBackupToDrive();
+  } else {
+    openDriveBackupModal();
+  }
+}
+
 function exportBackupJson() {
+  const fileName = formatBackupFileName();
   const blob = new Blob([JSON.stringify(state, null, 2)], { type: "application/json" });
   const a = document.createElement("a");
   a.href = URL.createObjectURL(blob);
-  a.download = `backup_ficha_treino_${todayISO()}.json`;
+  a.download = fileName;
   a.click();
   URL.revokeObjectURL(a.href);
   try { localStorage.setItem(LAST_BACKUP_KEY, new Date().toISOString()); } catch (_) {}
   updateBackupStatusPill();
-  showToast("Backup JSON baixado! Salve no Google Drive para garantir.");
+  renderDriveModal();
+  showToast(`Backup salvo: ${fileName}`);
 }
 
 function updateBackupStatusPill() {
   try {
-    const last = localStorage.getItem(LAST_BACKUP_KEY);
+    const cfg = getDriveConfig();
+    const last = cfg.lastDriveBackupAt || localStorage.getItem(LAST_BACKUP_KEY);
+    const hasDrive = Boolean(cfg.clientId && cfg.folderId);
     if (!last) {
-      setSyncStatus("local", "Offline · Fazer 1º backup");
+      setSyncStatus("local", hasDrive ? "Drive pronto · Backup" : "Offline · Backup Drive");
       return;
     }
     const hrs = (Date.now() - new Date(last).getTime()) / 3600000;
@@ -3044,7 +3362,7 @@ function updateBackupStatusPill() {
       setSyncStatus("saving", `Backup há ${days}d (toque)`);
     } else {
       const dm = new Date(last).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
-      setSyncStatus("synced", `Offline · Backup ${dm}`);
+      setSyncStatus("synced", `${hasDrive ? "Drive OK" : "Local"} · ${dm}`);
     }
   } catch (_) {
     setSyncStatus("local", "Offline (local)");
@@ -3109,8 +3427,29 @@ document.addEventListener("DOMContentLoaded", () => {
 
   document.getElementById("btnNewStudent").addEventListener("click", addNewStudent);
   document.getElementById("btnDeleteStudent").addEventListener("click", deleteCurrentStudent);
-  document.getElementById("btnBackup").addEventListener("click", exportBackupJson);
+  document.getElementById("btnBackup").addEventListener("click", handleBackupButtonClick);
   document.getElementById("btnPrint").addEventListener("click", () => window.print());
+
+  const driveModal = document.getElementById("driveBackupModal");
+  const btnCloseDrive = document.getElementById("btnCloseDriveModal");
+  if (btnCloseDrive && driveModal) {
+    btnCloseDrive.addEventListener("click", () => { driveModal.hidden = true; });
+  }
+  if (driveModal) {
+    driveModal.addEventListener("click", (e) => {
+      if (e.target === driveModal) driveModal.hidden = true;
+    });
+  }
+  const btnDriveSendNow = document.getElementById("btnDriveSendNow");
+  if (btnDriveSendNow) btnDriveSendNow.addEventListener("click", uploadBackupToDrive);
+  const btnDriveSaveConnect = document.getElementById("btnDriveSaveConnect");
+  if (btnDriveSaveConnect) btnDriveSaveConnect.addEventListener("click", connectAndPrepareDriveFolder);
+  const btnDriveDisconnect = document.getElementById("btnDriveDisconnect");
+  if (btnDriveDisconnect) btnDriveDisconnect.addEventListener("click", disconnectDrive);
+  const btnDriveLocalDownload = document.getElementById("btnDriveLocalDownload");
+  if (btnDriveLocalDownload) btnDriveLocalDownload.addEventListener("click", exportBackupJson);
+  const btnDriveLocalImport = document.getElementById("btnDriveLocalImport");
+  if (btnDriveLocalImport) btnDriveLocalImport.addEventListener("click", () => document.getElementById("restoreInput")?.click());
 
   const restoreInput = document.getElementById("restoreInput");
   document.getElementById("btnRestore").addEventListener("click", () => restoreInput.click());
@@ -3129,7 +3468,7 @@ document.addEventListener("DOMContentLoaded", () => {
   if (syncBtn) {
     syncBtn.addEventListener("click", () => {
       if (!isOnlineMode) {
-        exportBackupJson();
+        openDriveBackupModal();
         return;
       }
       if (!cloud.enabled) {

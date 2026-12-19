@@ -2504,3 +2504,96 @@ body.has-focus-footer .app-main {
   font-size: 0.82rem;
   color: var(--text-muted);
 }
+
+/* ==========================================================================
+   MODAL DE BACKUP & GOOGLE DRIVE
+   ========================================================================== */
+
+.drive-modal-card {
+  max-width: 480px;
+}
+
+.drive-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.drive-status-box {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  font-size: 0.82rem;
+  color: var(--text-muted);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.drive-status-box strong {
+  color: var(--text);
+}
+
+.drive-status-box.ok {
+  border-color: rgba(34, 197, 94, 0.45);
+}
+
+.drive-status-box a {
+  color: var(--brand-text);
+  font-weight: 700;
+  text-decoration: none;
+}
+
+.drive-status-box a:hover {
+  text-decoration: underline;
+}
+
+.drive-send-btn {
+  width: 100%;
+  padding: 11px 14px;
+  font-size: 0.92rem;
+}
+
+.drive-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border);
+}
+
+.drive-section-title {
+  font-size: 0.74rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+
+.drive-cfg-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.drive-cfg-actions .btn {
+  flex: 1 1 140px;
+}
+
+.drive-hint {
+  margin: 0;
+  font-size: 0.74rem;
+  line-height: 1.4;
+  color: var(--text-light);
+}
+
+.drive-hint code {
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 1px 4px;
+  color: var(--text);
+  font-size: 0.72rem;
+  word-break: break-all;
+}

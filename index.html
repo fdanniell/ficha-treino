@@ -108,6 +108,45 @@
     </div>
   </div>
 
+  <div id="driveBackupModal" class="modal-backdrop" hidden>
+    <div class="modal-card drive-modal-card" role="dialog" aria-modal="true" aria-labelledby="driveModalTitle">
+      <div class="modal-head">
+        <h3 id="driveModalTitle">Backup &amp; Google Drive</h3>
+        <button type="button" class="btn btn-soft btn-sm" id="btnCloseDriveModal" aria-label="Fechar">✕</button>
+      </div>
+      <div id="driveModalBody" class="drive-modal-body">
+        <div id="driveStatusBox" class="drive-status-box"></div>
+
+        <button type="button" class="btn btn-primary drive-send-btn" id="btnDriveSendNow">☁️ Enviar backup pro Drive agora</button>
+
+        <div class="drive-section">
+          <div class="drive-section-title">Configurar Google Drive (1x)</div>
+          <div class="field">
+            <label for="driveClientIdInput">OAuth Client ID (Google Cloud)</label>
+            <input type="text" id="driveClientIdInput" placeholder="123456-abc.apps.googleusercontent.com" autocomplete="off">
+          </div>
+          <div class="field">
+            <label for="driveFolderNameInput">Nome da pasta no Drive</label>
+            <input type="text" id="driveFolderNameInput" placeholder="Backup Meu Treino" autocomplete="off">
+          </div>
+          <div class="drive-cfg-actions">
+            <button type="button" class="btn btn-soft" id="btnDriveSaveConnect">Conectar e preparar pasta</button>
+            <button type="button" class="btn btn-danger-outline" id="btnDriveDisconnect" hidden>Desconectar</button>
+          </div>
+          <p class="drive-hint">Origem autorizada no Google Cloud: <code>https://fdanniell.github.io</code> · Escopo seguro: <code>drive.file</code> (o app só enxerga a própria pasta e os backups que ele cria).</p>
+        </div>
+
+        <div class="drive-section">
+          <div class="drive-section-title">Arquivo local (offline)</div>
+          <div class="drive-cfg-actions">
+            <button type="button" class="btn btn-soft" id="btnDriveLocalDownload">📥 Baixar JSON local</button>
+            <button type="button" class="btn btn-soft" id="btnDriveLocalImport">📂 Importar JSON</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
   <script src="./app.js"></script>
