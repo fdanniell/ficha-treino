@@ -183,6 +183,34 @@ function getAllExercisesForWorkout(student, workout) {
   return sortExercises(workout.exercises || []);
 }
 
+function getDefaultRepsForExercise(group, nome) {
+  const g = String(group || "").toUpperCase();
+  if (g === "PANTURRILHAS" || g === "ABDOMINAIS") return "12-15";
+  const heavyCompounds = new Set([
+    "Supino Reto",
+    "Supino Inclinado",
+    "Supino Incli. Halteres",
+    "Supino Máquina",
+    "Barra Fixa",
+    "Remada Curvada",
+    "Remada Cavalo",
+    "Agachamento",
+    "Agach. Sumô",
+    "Leg Press 45°",
+    "Leg Press Horizontal",
+    "Levantamento Terra",
+    "Stiff",
+    "Terra Romeno",
+    "Elevação Pélvica",
+    "Agach. Búlgaro",
+    "Desenvolvimento",
+    "Desenvol. (Máquina)",
+    "Desenvol. Arnold",
+  ]);
+  if (heavyCompounds.has(nome)) return "6-10";
+  return "8-12";
+}
+
 function makeExKey(group, nome) {
   return `${group}::${nome}`;
 }
@@ -1854,7 +1882,7 @@ function renderFicha() {
           nome,
           ordem: String(workout.exercises.length + 1),
           sets: 3,
-          reps: "8-12",
+          reps: getDefaultRepsForExercise(group, nome),
           pesoRef: "",
           obs: "",
         });
@@ -1899,7 +1927,7 @@ function renderFicha() {
           nome,
           ordem: String(workout.exercises.length + 1),
           sets: 3,
-          reps: "8-12",
+          reps: getDefaultRepsForExercise(group, nome),
           pesoRef: "",
           obs: "",
         });
