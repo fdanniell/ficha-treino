@@ -1,9 +1,9 @@
-const CACHE_NAME = "ficha-treino-pwa-v9";
+const CACHE_NAME = "ficha-treino-pwa-v10";
 const ASSETS = [
   "./",
   "./index.html",
-  "./styles.css",
-  "./app.js",
+  "./styles.css?v=10",
+  "./app.js?v=10",
   "./manifest.json",
   "./icon-192.png",
   "./icon-512.png",
@@ -24,38 +24,55 @@ self.addEventListener("activate", (event) => {
   );
 });
 
+async function networkFirst(request, cacheKey) {
+  try {
+    const res = await fetch(request, { cache: "no-store" });
+    if (res && res.ok) {
+      const copy = res.clone();
+      const cache = await caches.open(CACHE_NAME);
+      await cache.put(cacheKey || request, copy);
+    }
+    return res;
+  } catch (_) {
+    const cached = await caches.match(cacheKey || request, { ignoreSearch: true });
+    return cached || Response.error();
+  }
+}
+
 self.addEventListener("fetch", (event) => {
   if (event.request.method !== "GET") return;
   const reqUrl = new URL(event.request.url);
   if (reqUrl.origin !== self.location.origin) return;
 
-  // Network-first for HTML so updates arrive fast when online, cache fallback offline
+  const path = reqUrl.pathname;
+
+  // Network-first para HTML, CSS, JS e manifest: com internet, sempre puxa a versão mais nova na hora
   if (event.request.mode === "navigate") {
-    event.respondWith(
-      fetch(event.request)
-        .then((res) => {
-          const copy = res.clone();
-          caches.open(CACHE_NAME).then((cache) => cache.put("./index.html", copy));
-          return res;
-        })
-        .catch(() => caches.match("./index.html"))
-    );
+    event.respondWith(networkFirst(event.request, "./index.html"));
     return;
   }
 
-  // Cache-first for static assets with background refresh
+  if (
+    path.endsWith(".css") ||
+    path.endsWith(".js") ||
+    path.endsWith(".html") ||
+    path.endsWith("manifest.json")
+  ) {
+    event.respondWith(networkFirst(event.request));
+    return;
+  }
+
+  // Cache-first para ícones e imagens estáticas
   event.respondWith(
-    caches.match(event.request).then((cached) => {
-      const networkFetch = fetch(event.request)
-        .then((res) => {
-          if (res && res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
-          }
-          return res;
-        })
-        .catch(() => cached);
-      return cached || networkFetch;
+    caches.match(event.request, { ignoreSearch: true }).then((cached) => {
+      if (cached) return cached;
+      return fetch(event.request).then((res) => {
+        if (res && res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((cache) => cache.put(event.request, copy));
+        }
+        return res;
+      });
     })
   );
 });
