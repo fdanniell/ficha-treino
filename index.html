@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#142b4f">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Ficha de Treino">
+  <link rel="manifest" href="./manifest.json">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icon-192.png">
+  <link rel="apple-touch-icon" href="./icon-192.png">
+  <title>Ficha de Treino — Carlos Daniel Personal</title>
+  <link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-title">
+          <span>Ficha de Treino</span>
+          <span class="brand-badge">PERSONAL</span>
+          <button type="button" id="syncStatusBtn" class="sync-pill local" title="Clique para sincronizar agora com a nuvem">
+            <span class="sync-dot"></span><span id="syncStatusText">Sincronizando...</span>
+          </button>
+        </div>
+        <div class="brand-sub">Carlos Daniel Cabral Fernandes · Controle de Cargas &amp; Progressão</div>
+      </div>
+
+      <div class="header-controls">
+        <div class="student-picker-wrap">
+          <label for="studentSelect">Aluno:</label>
+          <select id="studentSelect" class="student-select"></select>
+        </div>
+        <button type="button" class="btn btn-primary" id="btnNewStudent">+ Aluno</button>
+        <button type="button" class="btn btn-ghost" id="btnBackup" title="Salvar backup em arquivo JSON">Backup</button>
+        <button type="button" class="btn btn-ghost" id="btnRestore" title="Restaurar backup JSON">Importar</button>
+        <button type="button" class="btn btn-ghost hide-mobile" id="btnPrint" title="Imprimir ou salvar ficha em PDF">PDF</button>
+        <button type="button" class="btn btn-danger-outline" id="btnDeleteStudent" title="Excluir aluno selecionado">Excluir</button>
+        <button type="button" class="btn btn-ghost" id="btnLogout" title="Sair do painel de edição" hidden>Sair</button>
+        <input type="file" id="restoreInput" accept=".json" style="display:none">
+      </div>
+    </div>
+  </header>
+
+  <nav class="app-tabs" aria-label="Abas do aplicativo">
+    <div class="tabs-inner">
+      <button type="button" class="tab-btn active" data-tab="treino">🏋️ Registrar Treino</button>
+      <button type="button" class="tab-btn" data-tab="ficha">📝 Montar Ficha</button>
+      <button type="button" class="tab-btn" data-tab="progressao">📈 Progressão</button>
+    </div>
+  </nav>
+
+  <main class="app-main">
+    <section id="panel-treino" class="tab-panel active"></section>
+    <section id="panel-ficha" class="tab-panel"></section>
+    <section id="panel-progressao" class="tab-panel"></section>
+  </main>
+
+  <div id="authGate" class="auth-gate" hidden>
+    <form id="loginForm" class="auth-card" autocomplete="on">
+      <div class="auth-brand">Ficha de Treino</div>
+      <div class="auth-sub">Carlos Daniel Cabral Fernandes · Área do Personal</div>
+      <div class="form-field">
+        <label for="loginUser">Usuário</label>
+        <input type="text" id="loginUser" name="username" autocomplete="username" placeholder="Seu usuário" required>
+      </div>
+      <div class="form-field">
+        <label for="loginPass">Senha</label>
+        <input type="password" id="loginPass" name="password" autocomplete="current-password" placeholder="Sua senha" required>
+      </div>
+      <div id="loginError" class="auth-error" hidden></div>
+      <button type="submit" id="loginSubmit" class="btn btn-primary auth-submit">Entrar</button>
+      <p class="auth-note">Acesso restrito ao personal. Mesmo login e senha do site de Avaliação Física.</p>
+    </form>
+  </div>
+
+  <div id="historyModal" class="modal-backdrop" hidden>
+    <div class="modal-card modal-card-lg" role="dialog" aria-modal="true" aria-labelledby="historyModalTitle">
+      <div class="modal-head">
+        <h3 id="historyModalTitle">Histórico de Sessões</h3>
+        <button type="button" class="btn btn-soft btn-sm" id="btnCloseHistoryModal" aria-label="Fechar">✕</button>
+      </div>
+      <div id="historyModalBody" class="history-modal-body"></div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+  <script src="./app.js"></script>
+  <script>
+    if ("serviceWorker" in navigator) {
+      window.addEventListener("load", () => {
+        navigator.serviceWorker.register("./sw.js").catch(() => {});
+      });
+    }
+  </script>
+</body>
+</html>
