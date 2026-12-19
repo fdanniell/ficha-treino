@@ -355,6 +355,7 @@ function createSampleStudent() {
 
 // Estado global + persistência da aba/treino atual (evita voltar pro Treino A)
 const UI_STATE_KEY = "df_ficha_ui_state_v1";
+const THEME_KEY = "df_ficha_theme_v1";
 const LAST_BACKUP_KEY = "df_ficha_last_backup_at";
 const isOnlineMode = false; // PWA 100% offline (salvamento local + backup JSON pro Drive)
 let state = loadState();
@@ -362,6 +363,7 @@ const _uiInit = loadUiState();
 let activeTab = _uiInit.activeTab || "treino";
 let activeWorkoutId = _uiInit.activeWorkoutId || null;
 let activeSessionId = _uiInit.activeSessionId || null;
+let focusExIdx = 0;
 let selectedProgressExKey = null;
 let progressMetric = "maxKg"; // maxKg | volume | rm1
 let progressRange = "all"; // 7d | 30d | 90d | 180d | 365d | all
@@ -369,19 +371,181 @@ let progressStatusFilter = "all"; // all | completed
 let selectedWeekDayISO = null;
 let toastTimer = null;
 
+// Timer único de descanso inline (nunca empilha!) + relógio da sessão
+const restTimer = {
+  remaining: 0,
+  total: 0,
+  intervalId: null,
+  exName: "",
+  active: false,
+};
+let sessionClockInterval = null;
+
 const PSE_OPTIONS = [
   { v: "0", label: "0 — Repouso" },
   { v: "1", label: "1 — Muito leve" },
   { v: "2", label: "2 — Leve" },
   { v: "3", label: "3 — Moderada" },
-  { v: "4", label: "4 — Um pouco difícil" },
-  { v: "5", label: "5 — Difícil" },
-  { v: "6", label: "6 — Difícil+ (~4 RIR)" },
-  { v: "7", label: "7 — Muito difícil (~3 RIR)" },
-  { v: "8", label: "8 — Muito difícil+ (~2 RIR)" },
-  { v: "9", label: "9 — Quase máximo (~1 RIR)" },
-  { v: "10", label: "10 — Máximo (falha)" },
+  { v: "4", label: "4 — Moderada+" },
+  { v: "5", label: "5 — Moderada / Forte" },
+  { v: "6", label: "6 — Vigorosa (~4 RIR)" },
+  { v: "7", label: "7 — Vigorosa+ (~3 RIR)" },
+  { v: "8", label: "8 — Muito vigorosa (~2 RIR)" },
+  { v: "9", label: "9 — Quase máxima (~1 RIR)" },
+  { v: "10", label: "10 — Máxima (falha)" },
 ];
+
+const RIR_OPTIONS = [
+  { v: "4+", label: "4+ RIR" },
+  { v: "3", label: "3 RIR" },
+  { v: "2", label: "2 RIR" },
+  { v: "1", label: "1 RIR" },
+  { v: "0", label: "0 (falha)" },
+];
+
+function getSavedTheme() {
+  try {
+    return localStorage.getItem(THEME_KEY) || "dark";
+  } catch (_) {
+    return "dark";
+  }
+}
+
+function applyTheme(theme) {
+  const t = theme === "light" ? "light" : "dark";
+  document.documentElement.setAttribute("data-theme", t);
+  const meta = document.getElementById("metaThemeColor");
+  if (meta) meta.setAttribute("content", t === "light" ? "#b91c1c" : "#0f0f11");
+  const btn = document.getElementById("btnThemeToggle");
+  if (btn) btn.textContent = t === "light" ? "🌙 Escuro" : "☀ Claro";
+  try { localStorage.setItem(THEME_KEY, t); } catch (_) {}
+}
+
+function toggleTheme() {
+  const cur = document.documentElement.getAttribute("data-theme") || "dark";
+  applyTheme(cur === "dark" ? "light" : "dark");
+}
+
+function fmtMMSS(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${String(m).padStart(2, "0")}:${String(r).padStart(2, "0")}`;
+}
+
+function parseRestSeconds(pausaStr, ex) {
+  const raw = String(pausaStr || "").trim().toLowerCase().replace(",", ".");
+  if (raw) {
+    const mmss = raw.match(/(\d+)\s*:\s*(\d+)/);
+    if (mmss) return Math.max(15, Number(mmss[1]) * 60 + Number(mmss[2]));
+    const secMatch = raw.match(/(\d+(?:\.\d+)?)\s*(?:s|seg)/);
+    if (secMatch) return Math.max(15, Math.round(Number(secMatch[1])));
+    const minMatch = raw.match(/(\d+(?:\.\d+)?)\s*(?:'|min|m\b)/);
+    if (minMatch) return Math.max(15, Math.round(Number(minMatch[1]) * 60));
+  }
+  const defReps = getDefaultRepsForExercise(ex?.group, ex?.nome);
+  if (defReps === "6-10") return 120;
+  if (defReps === "12-15") return 60;
+  return 90;
+}
+
+function stopRestTimer() {
+  if (restTimer.intervalId) {
+    clearInterval(restTimer.intervalId);
+    restTimer.intervalId = null;
+  }
+  restTimer.active = false;
+  restTimer.remaining = 0;
+  restTimer.total = 0;
+  updateRestTimerUI();
+}
+
+function adjustRestTimer(deltaSec) {
+  if (!restTimer.active) return;
+  restTimer.remaining = Math.max(0, restTimer.remaining + deltaSec);
+  if (restTimer.remaining > restTimer.total) restTimer.total = restTimer.remaining;
+  if (restTimer.remaining === 0) {
+    stopRestTimer();
+    return;
+  }
+  updateRestTimerUI();
+}
+
+function startRestTimer(seconds, exName = "") {
+  if (restTimer.intervalId) {
+    clearInterval(restTimer.intervalId);
+    restTimer.intervalId = null;
+  }
+  restTimer.total = Math.max(15, seconds);
+  restTimer.remaining = restTimer.total;
+  restTimer.exName = exName;
+  restTimer.active = true;
+  updateRestTimerUI();
+  restTimer.intervalId = setInterval(() => {
+    restTimer.remaining -= 1;
+    if (restTimer.remaining <= 0) {
+      stopRestTimer();
+      showToast("Descanso finalizado! Hora da próxima série.");
+      try { if (navigator.vibrate) navigator.vibrate([120, 80, 120]); } catch (_) {}
+      return;
+    }
+    updateRestTimerUI();
+  }, 1000);
+}
+
+function updateRestTimerUI() {
+  const bar = document.getElementById("restTimerBar");
+  if (!bar) return;
+  if (!restTimer.active) {
+    bar.hidden = true;
+    return;
+  }
+  bar.hidden = false;
+  const timeEl = document.getElementById("restTimerTime");
+  const progEl = document.getElementById("restTimerProgress");
+  if (timeEl) timeEl.textContent = fmtMMSS(restTimer.remaining);
+  if (progEl) {
+    const pct = restTimer.total > 0 ? Math.max(0, Math.min(100, (restTimer.remaining / restTimer.total) * 100)) : 0;
+    progEl.style.width = `${pct}%`;
+  }
+}
+
+function getSessionDurationMinutes(session) {
+  if (!session || !session.startedAt) return null;
+  const start = new Date(session.startedAt).getTime();
+  const end = session.completed && session.completedAt ? new Date(session.completedAt).getTime() : Date.now();
+  if (Number.isNaN(start) || Number.isNaN(end) || end < start) return null;
+  return Math.max(1, Math.round((end - start) / 60000));
+}
+
+function startSessionClock(session) {
+  if (sessionClockInterval) {
+    clearInterval(sessionClockInterval);
+    sessionClockInterval = null;
+  }
+  if (!session) return;
+  if (!session.startedAt) {
+    session.startedAt = new Date().toISOString();
+    saveLocalOnly();
+  }
+  const tick = () => {
+    const el = document.getElementById("focusClock");
+    if (!el) return;
+    const start = new Date(session.startedAt).getTime();
+    const end = session.completed && session.completedAt ? new Date(session.completedAt).getTime() : Date.now();
+    const sec = Math.max(0, Math.floor((end - start) / 1000));
+    el.textContent = fmtMMSS(sec);
+  };
+  tick();
+  if (!session.completed) {
+    sessionClockInterval = setInterval(tick, 1000);
+  }
+}
+
+function parseWeeklyGoal(freqStr) {
+  const m = String(freqStr || "").match(/(\d+)/);
+  return m ? Math.max(1, Math.min(7, Number(m[1]))) : 3;
+}
 
 function pseBadgeHtml(val) {
   const n = num(val);
@@ -749,6 +913,7 @@ function getExercisePersonalRecord(workout, exKey) {
   let prKg = null;
   let prReps = null;
   let prDate = null;
+  let prRm1 = null;
   (workout.sessions || []).forEach((s) => {
     const log = s.logs?.[exKey];
     if (!Array.isArray(log)) return;
@@ -761,10 +926,14 @@ function getExercisePersonalRecord(workout, exKey) {
           prReps = reps;
           prDate = s.date;
         }
+        if (reps !== null && reps >= 1 && reps <= 15) {
+          const rm = calcBrzycki1RM(kg, reps);
+          if (rm !== null && (prRm1 === null || rm > prRm1)) prRm1 = rm;
+        }
       }
     });
   });
-  return prKg !== null ? { kg: prKg, reps: prReps, date: prDate } : null;
+  return prKg !== null ? { kg: prKg, reps: prReps, date: prDate, rm1: prRm1 } : null;
 }
 
 function fmtKgCompact(v) {
@@ -935,6 +1104,7 @@ function startNewSession(workout, copyPrev = true) {
     date: toLocalISODate(new Date()),
     obs: "",
     completed: false,
+    startedAt: new Date().toISOString(),
     completedAt: null,
     logs,
   };
@@ -942,6 +1112,8 @@ function startNewSession(workout, copyPrev = true) {
   workout.sessions.push(ses);
   activeWorkoutId = workout.id;
   activeSessionId = ses.id;
+  focusExIdx = 0;
+  stopRestTimer();
   saveUiState();
   saveState();
   showToast(copyPrev && prev ? `${workout.nome} iniciado com cargas da última!` : `${workout.nome} iniciado!`);
@@ -961,6 +1133,9 @@ function renderHeader() {
 function switchTab(tab) {
   activeTab = tab;
   saveUiState();
+  if (tab !== "treino") {
+    document.body.classList.remove("has-focus-footer");
+  }
   document.querySelectorAll(".tab-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.tab === tab);
   });
@@ -1036,7 +1211,17 @@ function renderTreino() {
     return `<option value="${esc(w.id)}" ${nextWorkout && w.id === nextWorkout.id ? "selected" : ""}>${esc(w.nome)} — ${esc(groupsTxt)}</option>`;
   }).join("");
 
+  const weekGoal = parseWeeklyGoal(student.frequencia);
+  const doneDaysCount = weekDays.filter((d) => d.done).length;
+  const weekGoalHtml = `
+    <div class="week-goal-row">
+      <span>Frequência da semana</span>
+      <span class="week-goal-pill ${doneDaysCount >= weekGoal ? "met" : ""}">${doneDaysCount}/${weekGoal} treinos${doneDaysCount >= weekGoal ? " ✓" : ""}</span>
+    </div>
+  `;
+
   const weekStripHtml = `
+    ${weekGoalHtml}
     <div class="week-strip" aria-label="Frequência da semana">
       ${weekDays.map((d) => {
         const isSelected = selectedWeekDayISO === d.iso;
@@ -1112,68 +1297,107 @@ function renderTreino() {
   `;
 
   if (!exercises.length) {
+    document.body.classList.remove("has-focus-footer");
     panel.innerHTML = `${rotationCardHtml}`;
     wireRotationCard(panel, student, lastCompleted);
     return;
   }
 
-  let cardsHtml = "";
+  let focusCardHtml = "";
+  let focusFooterHtml = "";
+  let focusNavHtml = "";
+
   if (!session) {
-    cardsHtml = "";
+    document.body.classList.remove("has-focus-footer");
   } else {
+    document.body.classList.add("has-focus-footer");
     session.skipped = session.skipped || {};
     session.pse = session.pse || {};
+    session.rir = session.rir || {};
 
-    cardsHtml = exercises.map((ex) => {
-      if (!session.logs[ex.key]) {
-        session.logs[ex.key] = createDefaultSetsForExercise(ex);
+    if (focusExIdx < 0) focusExIdx = 0;
+    if (focusExIdx >= exercises.length) focusExIdx = exercises.length - 1;
+
+    const ex = exercises[focusExIdx];
+    const nextEx = focusExIdx < exercises.length - 1 ? exercises[focusExIdx + 1] : null;
+    if (!session.logs[ex.key]) {
+      session.logs[ex.key] = createDefaultSetsForExercise(ex);
+    }
+
+    const skipInfo = session.skipped[ex.key];
+    const isSkipped = Boolean(skipInfo && skipInfo.skipped);
+    const exRir = session.rir[ex.key] ?? "";
+    const sets = session.logs[ex.key];
+    const stats = computeExerciseLogStats(sets);
+    const prev = getPreviousSessionLog(workout, session, ex.key);
+    const pr = getExercisePersonalRecord(workout, ex.key);
+
+    let deltaBadge = "";
+    if (!isSkipped && prev && stats.maxKg !== null && prev.stats.maxKg !== null) {
+      if (stats.bestRm1 && prev.stats.bestRm1 && stats.bestRm1 > prev.stats.bestRm1 + 0.1) {
+        deltaBadge = `<span class="badge badge-green">▲ e1RM</span>`;
+      } else if (stats.volume > prev.stats.volume && stats.volume > 0) {
+        deltaBadge = `<span class="badge badge-green">▲ Volume</span>`;
+      } else if (stats.maxKg > prev.stats.maxKg) {
+        deltaBadge = `<span class="badge badge-green">▲ Carga</span>`;
+      } else if (stats.volume === prev.stats.volume && stats.volume > 0) {
+        deltaBadge = `<span class="badge badge-blue">= Mantido</span>`;
       }
-      const skipInfo = session.skipped[ex.key];
-      const isSkipped = Boolean(skipInfo && skipInfo.skipped);
-      const exPse = session.pse[ex.key] ?? "";
-      const sets = session.logs[ex.key];
-      const stats = computeExerciseLogStats(sets);
-      const prev = getPreviousSessionLog(workout, session, ex.key);
-      const pr = getExercisePersonalRecord(workout, ex.key);
+    }
 
-      let deltaBadge = "";
-      if (!isSkipped && prev && stats.maxKg !== null && prev.stats.maxKg !== null) {
-        if (stats.maxKg > prev.stats.maxKg || (stats.maxKg === prev.stats.maxKg && stats.volume > prev.stats.volume)) {
-          deltaBadge = `<span class="badge badge-green">▲ Evoluiu</span>`;
-        } else if (stats.volume === prev.stats.volume && stats.volume > 0) {
-          deltaBadge = `<span class="badge badge-blue">= Mantido</span>`;
-        }
-      }
+    const prBadgeHtml = pr
+      ? `<span class="pr-pill">★ PR: ${fmtKgCompact(pr.kg)} kg${pr.reps ? ` × ${pr.reps}` : ""}</span>`
+      : `<span class="pr-pill pr-empty">★ Sem recorde ainda</span>`;
 
-      const prBadgeHtml = pr
-        ? `<span class="pr-pill">★ Personal Record: ${fmtKgCompact(pr.kg)} kg</span>`
-        : `<span class="pr-pill pr-empty">★ Sem recorde ainda</span>`;
+    focusNavHtml = `
+      <div class="focus-nav-row">
+        <button type="button" class="btn btn-soft btn-sm focus-nav-btn" id="btnPrevFocusEx" ${focusExIdx === 0 ? "disabled" : ""}>← Anterior</button>
+        <span class="focus-counter">Atividade ${focusExIdx + 1} de ${exercises.length}</span>
+        <button type="button" class="btn btn-soft btn-sm focus-nav-btn" id="btnNextFocusEx" ${focusExIdx === exercises.length - 1 ? "disabled" : ""}>Próximo →</button>
+      </div>
+    `;
 
-      if (isSkipped) {
-        return `
-          <article class="ex-card ex-card-v2 is-skipped" data-ex-card="${esc(ex.key)}">
-            <div class="ex-v2-head">
-              <div class="ex-v2-top">
-                <div class="ex-v2-group">
-                  ${ex.ordem ? `<span class="ex-order">${esc(ex.ordem)}</span>` : ""}
-                  <span class="ex-group-label">${esc(ex.group)}</span>
-                </div>
-                <span class="badge badge-amber">⏭ Pulado</span>
-                <button type="button" class="skip-btn active" data-toggle-skip="${esc(ex.key)}">Desfazer pulo</button>
+    const restTimerBarHtml = `
+      <div class="rest-timer-bar" id="restTimerBar" ${restTimer.active ? "" : "hidden"}>
+        <div class="rest-timer-content">
+          <div class="rest-timer-label">
+            <span>Descanso</span>
+            <span class="rest-timer-time" id="restTimerTime">${fmtMMSS(restTimer.remaining)}</span>
+          </div>
+          <div class="rest-timer-actions">
+            <button type="button" class="rest-timer-btn" id="btnRestMinus15">-15s</button>
+            <button type="button" class="rest-timer-btn" id="btnRestPlus30">+30s</button>
+            <button type="button" class="rest-timer-dismiss" id="btnRestSkip">Pular</button>
+          </div>
+        </div>
+        <div class="rest-timer-progress" id="restTimerProgress" style="width:${restTimer.total > 0 ? Math.round((restTimer.remaining / restTimer.total) * 100) : 0}%"></div>
+      </div>
+    `;
+
+    if (isSkipped) {
+      focusCardHtml = `
+        <article class="ex-card ex-card-v2 focus-card is-skipped" data-ex-card="${esc(ex.key)}">
+          <div class="ex-v2-head">
+            <div class="ex-v2-top">
+              <div class="ex-v2-group">
+                ${ex.ordem ? `<span class="ex-order">${esc(ex.ordem)}</span>` : ""}
+                <span class="ex-group-label">${esc(ex.group)}</span>
               </div>
-              <h3 class="ex-v2-name" style="margin-bottom:4px;opacity:0.75">${esc(ex.nome)}</h3>
+              <span class="badge badge-amber">⏭ Pulado</span>
+              <button type="button" class="skip-btn active" data-toggle-skip="${esc(ex.key)}">Desfazer pulo</button>
             </div>
-            <div class="skipped-box">
-              <input type="text" data-skip-reason="${esc(ex.key)}" value="${esc(skipInfo.reason || "")}" placeholder="Motivo (opcional): máquina ocupada, desconforto, tempo...">
-            </div>
-            <button type="button" class="ex-history-btn" data-view-prog="${esc(ex.key)}">
-              <span aria-hidden="true">↻</span>
-              <span>VER NA EVOLUÇÃO</span>
-            </button>
-          </article>
-        `;
-      }
-
+            <h3 class="ex-v2-name" style="margin-bottom:4px;opacity:0.75">${esc(ex.nome)}</h3>
+          </div>
+          <div class="skipped-box">
+            <input type="text" data-skip-reason="${esc(ex.key)}" value="${esc(skipInfo.reason || "")}" placeholder="Motivo (opcional): máquina ocupada, desconforto, tempo...">
+          </div>
+          <button type="button" class="ex-history-btn" data-view-prog="${esc(ex.key)}">
+            <span aria-hidden="true">↻</span>
+            <span>HISTÓRICO DA ATIVIDADE</span>
+          </button>
+        </article>
+      `;
+    } else {
       const metaParts = [
         `Alvo: <strong>${esc(ex.sets || 3)} × ${esc(ex.reps || "—")}</strong>`,
         student.pausa ? `Pausa: <strong>${esc(student.pausa)}</strong>` : "",
@@ -1181,7 +1405,7 @@ function renderTreino() {
         ex.obs ? `Obs.: <strong>${esc(ex.obs)}</strong>` : "",
       ].filter(Boolean).join(" · ");
 
-      const prevDateLabel = prev ? `Último treino (${fmtDateShort(prev.date)})` : "Último treino";
+      const prevDateLabel = prev ? `Último (${fmtDateShort(prev.date)})` : "Último treino";
 
       const setsRows = sets.map((st, idx) => {
         const prevSet = prev?.sets?.[idx];
@@ -1208,8 +1432,12 @@ function renderTreino() {
         `;
       }).join("");
 
-      return `
-        <article class="ex-card ex-card-v2" data-ex-card="${esc(ex.key)}">
+      const rirPillsHtml = RIR_OPTIONS.map((o) => `
+        <button type="button" class="rir-pill ${String(exRir) === o.v ? "active" : ""}" data-ex-rir="${esc(ex.key)}" data-rir-val="${o.v}">${o.label}</button>
+      `).join("");
+
+      focusCardHtml = `
+        <article class="ex-card ex-card-v2 focus-card" data-ex-card="${esc(ex.key)}">
           <div class="ex-v2-head">
             <div class="ex-v2-top">
               <div class="ex-v2-group">
@@ -1235,10 +1463,11 @@ function renderTreino() {
             </div>
             <div class="sets-table">${setsRows}</div>
 
-            <div class="pse-row">
-              <label for="pse-${esc(ex.key)}">PSE:</label>
-              <select id="pse-${esc(ex.key)}" class="pse-select" data-ex-pse="${esc(ex.key)}">${pseOptionsHtml(exPse)}</select>
-              <span id="pse-badge-${esc(ex.key)}">${pseBadgeHtml(exPse)}</span>
+            ${restTimerBarHtml}
+
+            <div class="rir-row">
+              <span class="rir-label">RIR (opcional):</span>
+              <div class="rir-pills">${rirPillsHtml}</div>
             </div>
 
             <div class="ex-footer">
@@ -1260,8 +1489,38 @@ function renderTreino() {
           </button>
         </article>
       `;
+    }
+
+    const segmentsHtml = exercises.map((item, i) => {
+      const sk = Boolean(session.skipped?.[item.key]?.skipped);
+      const itemSets = session.logs?.[item.key] || [];
+      const itemDone = itemSets.some((st) => st.done);
+      const cls = [
+        "focus-seg",
+        i === focusExIdx ? "current" : "",
+        sk ? "skipped" : itemDone ? "done" : "",
+      ].filter(Boolean).join(" ");
+      return `<button type="button" class="${cls}" data-jump-ex="${i}" title="${esc(item.nome)}" aria-label="Ir para ${esc(item.nome)}"></button>`;
     }).join("");
+
+    focusFooterHtml = `
+      <footer class="focus-footer" aria-label="Controles do exercício atual">
+        <div class="focus-footer-inner">
+          <div class="focus-progress-top">
+            <span>${esc(workout.nome)}${nextEx ? ` · Próx.: <strong>${esc(nextEx.nome)}</strong>` : " · Último exercício"}</span>
+            <span class="focus-clock" id="focusClock">00:00</span>
+          </div>
+          <div class="focus-segments">${segmentsHtml}</div>
+          <div class="focus-footer-actions">
+            <button type="button" class="focus-btn-skip" id="btnFocusSkip">✕ Pular</button>
+            <button type="button" class="focus-btn-complete" id="btnFocusComplete">${nextEx ? "✓ Completar atividade" : "✓ Finalizar último"}</button>
+          </div>
+        </div>
+      </footer>
+    `;
   }
+
+  const cardsHtml = `${focusNavHtml}${focusCardHtml}`;
 
   const completeActionHtml = session ? (
     session.completed ? `
@@ -1282,14 +1541,20 @@ function renderTreino() {
     `
   ) : "";
 
+  const durMin = session ? getSessionDurationMinutes(session) : null;
+  const sPseNum = session ? num(session.sessionPse) : null;
+  const fosterLoadTxt = (durMin && sPseNum !== null)
+    ? ` · Carga interna: <strong>${durMin * sPseNum} UA</strong> (${durMin} min)`
+    : "";
+
   const sessionPseCardHtml = session ? `
     <div class="session-pse-card">
       <div>
-        <strong style="color:var(--navy);font-size:0.88rem">PSE da sessão (geral)</strong>
-        <div style="font-size:0.76rem;color:var(--text-muted)">Percepção subjetiva de esforço do treino inteiro</div>
+        <strong style="color:var(--text);font-size:0.88rem">sPSE da sessão (ACSM / Foster)</strong>
+        <div style="font-size:0.76rem;color:var(--text-muted)">3–5 moderada · 6–8 vigorosa · 9–10 máxima${fosterLoadTxt}</div>
       </div>
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-        <select id="sessionPseSelect" class="pse-select" style="max-width:210px">${pseOptionsHtml(session.sessionPse ?? "")}</select>
+        <select id="sessionPseSelect" class="pse-select" style="max-width:230px">${pseOptionsHtml(session.sessionPse ?? "")}</select>
         <span id="sessionPseBadge">${pseBadgeHtml(session.sessionPse ?? "")}</span>
       </div>
     </div>
@@ -1326,9 +1591,77 @@ function renderTreino() {
         </div>
       </div>
     ` : ""}
+
+    ${focusFooterHtml}
   `;
 
+  if (session) startSessionClock(session);
   wireRotationCard(panel, student, lastCompleted);
+
+  // Navegação e controles do modo foco
+  const prevFocusBtn = panel.querySelector("#btnPrevFocusEx");
+  if (prevFocusBtn) {
+    prevFocusBtn.addEventListener("click", () => {
+      if (focusExIdx > 0) { focusExIdx -= 1; renderTreino(); }
+    });
+  }
+  const nextFocusBtn = panel.querySelector("#btnNextFocusEx");
+  if (nextFocusBtn) {
+    nextFocusBtn.addEventListener("click", () => {
+      if (focusExIdx < exercises.length - 1) { focusExIdx += 1; renderTreino(); }
+    });
+  }
+  panel.querySelectorAll("[data-jump-ex]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      focusExIdx = Number(btn.dataset.jumpEx) || 0;
+      renderTreino();
+    });
+  });
+
+  // Botões do timer único de descanso
+  const btnRestMinus = panel.querySelector("#btnRestMinus15");
+  if (btnRestMinus) btnRestMinus.addEventListener("click", () => adjustRestTimer(-15));
+  const btnRestPlus = panel.querySelector("#btnRestPlus30");
+  if (btnRestPlus) btnRestPlus.addEventListener("click", () => adjustRestTimer(30));
+  const btnRestSkip = panel.querySelector("#btnRestSkip");
+  if (btnRestSkip) btnRestSkip.addEventListener("click", () => stopRestTimer());
+
+  // RIR opcional por exercício
+  panel.querySelectorAll("[data-ex-rir]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      if (!session) return;
+      const exKey = btn.dataset.exRir;
+      const val = btn.dataset.rirVal;
+      session.rir = session.rir || {};
+      session.rir[exKey] = session.rir[exKey] === val ? "" : val;
+      saveState();
+      renderTreino();
+    });
+  });
+
+  // Rodapé fixo: Pular e Completar atividade
+  const btnFocusSkip = panel.querySelector("#btnFocusSkip");
+  if (btnFocusSkip && session) {
+    btnFocusSkip.addEventListener("click", () => {
+      const ex = exercises[focusExIdx];
+      if (!ex) return;
+      session.skipped = session.skipped || {};
+      session.skipped[ex.key] = { skipped: true, reason: session.skipped[ex.key]?.reason || "" };
+      saveState();
+      showToast(`${ex.nome} pulado.`);
+      if (focusExIdx < exercises.length - 1) focusExIdx += 1;
+      renderTreino();
+    });
+  }
+  const btnFocusComplete = panel.querySelector("#btnFocusComplete");
+  if (btnFocusComplete && session) {
+    btnFocusComplete.addEventListener("click", () => {
+      const ex = exercises[focusExIdx];
+      const nextEx = focusExIdx < exercises.length - 1 ? exercises[focusExIdx + 1] : null;
+      if (!ex) return;
+      openExFeedbackModal(student, workout, session, ex, nextEx);
+    });
+  }
 
   const sessionPseSel = panel.querySelector("#sessionPseSelect");
   if (sessionPseSel && session) {
@@ -1485,6 +1818,11 @@ function renderTreino() {
         chk.textContent = st.done ? "✓" : "";
         saveState();
         updateExerciseStatsInline(session, exKey);
+        if (st.done) {
+          const exObj = exercises.find((item) => item.key === exKey);
+          const restSec = parseRestSeconds(student.pausa, exObj);
+          startRestTimer(restSec, exObj?.nome || "");
+        }
       });
     }
     const copyPrevBtn = row.querySelector("[data-copy-prev]");
@@ -1566,6 +1904,8 @@ function wireRotationCard(panel, student, lastCompleted) {
     btn.addEventListener("click", () => {
       activeWorkoutId = btn.dataset.wdWk;
       activeSessionId = btn.dataset.wdOpen;
+      focusExIdx = 0;
+      stopRestTimer();
       saveUiState();
       renderTreino();
     });
@@ -1597,10 +1937,135 @@ function wireRotationCard(panel, student, lastCompleted) {
     viewLastBtn.addEventListener("click", () => {
       activeWorkoutId = lastCompleted.workout.id;
       activeSessionId = lastCompleted.session.id;
+      focusExIdx = 0;
+      stopRestTimer();
       saveUiState();
       renderTreino();
     });
   }
+}
+
+function openExFeedbackModal(student, workout, session, ex, nextEx) {
+  const modal = document.getElementById("exFeedbackModal");
+  const title = document.getElementById("exFeedbackTitle");
+  const body = document.getElementById("exFeedbackBody");
+  if (!modal || !title || !body) return;
+
+  const stats = computeExerciseLogStats(session.logs?.[ex.key] || []);
+  const prev = getPreviousSessionLog(workout, session, ex.key);
+
+  let volDeltaTxt = "—";
+  let volCls = "same";
+  let rmDeltaTxt = "—";
+  let rmCls = "same";
+  let loadDeltaTxt = stats.maxKg !== null ? `${fmtKgCompact(stats.maxKg)} kg` : "—";
+  let loadCls = "same";
+  let contextNote = "";
+
+  if (prev && prev.stats) {
+    const dv = stats.volume - prev.stats.volume;
+    if (stats.volume > 0 || prev.stats.volume > 0) {
+      volDeltaTxt = `${dv > 0 ? "+" : ""}${fmt(dv, 0)} kg`;
+      volCls = dv > 0 ? "up" : dv < 0 ? "down" : "same";
+    }
+    if (stats.bestRm1 && prev.stats.bestRm1) {
+      const dr = stats.bestRm1 - prev.stats.bestRm1;
+      rmDeltaTxt = `${dr > 0 ? "+" : ""}${fmt(dr, 1)} kg`;
+      rmCls = dr > 0.1 ? "up" : dr < -0.1 ? "down" : "same";
+    }
+    if (stats.maxKg !== null && prev.stats.maxKg !== null) {
+      const dk = stats.maxKg - prev.stats.maxKg;
+      loadDeltaTxt = `${dk > 0 ? "+" : ""}${fmtKgCompact(dk)} kg`;
+      loadCls = dk > 0 ? "up" : dk < 0 ? "down" : "same";
+      if (dk > 0 && stats.volume <= prev.stats.volume) {
+        contextNote = "Carga subiu: queda leve de reps é esperada na progressão.";
+      }
+    }
+  }
+
+  session.rir = session.rir || {};
+  const curRir = session.rir[ex.key] ?? "";
+  const rirPillsHtml = RIR_OPTIONS.map((o) => `
+    <button type="button" class="rir-pill ${String(curRir) === o.v ? "active" : ""}" data-fb-rir="${o.v}">${o.label}</button>
+  `).join("");
+
+  title.textContent = ex.nome;
+  body.innerHTML = `
+    <div style="font-size:0.78rem;color:var(--text-muted)">
+      ${prev ? `Comparado com <strong>${fmtDateBR(prev.date)}</strong>` : "Primeiro registro deste exercício"}
+    </div>
+    <div class="delta-grid">
+      <div class="delta-box">
+        <div class="delta-box-label">Volume</div>
+        <div class="delta-box-val ${volCls}">${volDeltaTxt}</div>
+      </div>
+      <div class="delta-box">
+        <div class="delta-box-label">e1RM</div>
+        <div class="delta-box-val ${rmCls}">${rmDeltaTxt}</div>
+      </div>
+      <div class="delta-box">
+        <div class="delta-box-label">Carga máx.</div>
+        <div class="delta-box-val ${loadCls}">${loadDeltaTxt}</div>
+      </div>
+    </div>
+    ${contextNote ? `<div style="font-size:0.76rem;color:var(--green-txt);background:var(--green-bg);padding:6px 10px;border-radius:8px">${contextNote}</div>` : ""}
+    <div>
+      <div class="rir-label" style="margin-bottom:6px">RIR opcional (1 toque):</div>
+      <div class="rir-pills">${rirPillsHtml}</div>
+    </div>
+    ${nextEx ? `
+      <div class="next-ex-preview">
+        <div class="next-ex-preview-label">Próxima atividade · ${esc(nextEx.group)}</div>
+        <div class="next-ex-preview-name">${esc(nextEx.nome)}</div>
+      </div>
+    ` : `
+      <div class="next-ex-preview">
+        <div class="next-ex-preview-label">Fim da lista</div>
+        <div class="next-ex-preview-name">Você chegou ao último exercício de ${esc(workout.nome)}</div>
+      </div>
+    `}
+    <div style="display:flex;gap:8px;justify-content:flex-end">
+      <button type="button" class="btn btn-soft" id="btnFbStay">Ficar aqui</button>
+      <button type="button" class="btn btn-primary" id="btnFbGoNext">${nextEx ? "Ir para próximo →" : "Concluir ficha"}</button>
+    </div>
+  `;
+
+  body.querySelectorAll("[data-fb-rir]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const val = btn.dataset.fbRir;
+      session.rir[ex.key] = session.rir[ex.key] === val ? "" : val;
+      body.querySelectorAll("[data-fb-rir]").forEach((b) => {
+        b.classList.toggle("active", session.rir[ex.key] === b.dataset.fbRir);
+      });
+      saveState();
+    });
+  });
+
+  const btnStay = body.querySelector("#btnFbStay");
+  if (btnStay) {
+    btnStay.addEventListener("click", () => {
+      modal.hidden = true;
+      renderTreino();
+    });
+  }
+
+  const btnGo = body.querySelector("#btnFbGoNext");
+  if (btnGo) {
+    btnGo.addEventListener("click", () => {
+      modal.hidden = true;
+      if (nextEx) {
+        focusExIdx += 1;
+        renderTreino();
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      } else {
+        renderTreino();
+        const compBtn = document.getElementById("btnCompleteSession");
+        if (compBtn) compBtn.scrollIntoView({ behavior: "smooth", block: "center" });
+      }
+    });
+  }
+
+  modal.hidden = false;
 }
 
 function openHistoryModal(student) {
@@ -1674,6 +2139,8 @@ function openHistoryModal(student) {
     btn.addEventListener("click", () => {
       activeWorkoutId = btn.dataset.histWk;
       activeSessionId = btn.dataset.histOpen;
+      focusExIdx = 0;
+      stopRestTimer();
       saveUiState();
       modal.hidden = true;
       renderTreino();
@@ -2012,7 +2479,7 @@ function renderProgressao() {
     return { ex, idx, points, numericPts, firstPt, lastPt, diffKg, pr };
   });
 
-  const exCardsHtml = exBlocksData.map(({ ex, idx, points, numericPts, diffKg, pr }) => {
+  const exCardsHtml = exBlocksData.map(({ ex, idx, points, numericPts, firstPt, lastPt, diffKg, pr }) => {
     let deltaBadge = "";
     if (numericPts.length >= 2 && diffKg !== null) {
       if (diffKg > 0) deltaBadge = `<span class="badge badge-green">▲ +${fmtKgCompact(diffKg)} kg</span>`;
@@ -2020,7 +2487,14 @@ function renderProgressao() {
       else deltaBadge = `<span class="badge badge-blue">= Mantido</span>`;
     }
 
-    const prHtml = pr ? `<span class="pr-pill" style="padding:2px 9px;font-size:0.74rem">★ PR ${fmtKgCompact(pr.kg)} kg</span>` : "";
+    const prHtml = pr ? `<span class="pr-pill" style="padding:2px 9px;font-size:0.74rem">★ PR ${fmtKgCompact(pr.kg)} kg${pr.reps ? ` × ${pr.reps}` : ""}</span>` : "";
+
+    let summaryLineHtml = "";
+    if (firstPt && lastPt && numericPts.length >= 2) {
+      const volDiff = lastPt.volume - firstPt.volume;
+      const volTag = volDiff > 0 ? `+${fmt(volDiff, 0)} kg` : `${fmt(volDiff, 0)} kg`;
+      summaryLineHtml = `<div class="prog-summary-line">Evolução no período: <strong>${fmtKgCompact(firstPt.maxKg)} → ${fmtKgCompact(lastPt.maxKg)} kg</strong> · Volume: <strong>${fmt(firstPt.volume, 0)} → ${fmt(lastPt.volume, 0)} kg</strong> (${volTag})</div>`;
+    }
 
     const rowsHtml = [...points].reverse().map((p) => {
       const statusTag = p.completed
@@ -2070,6 +2544,7 @@ function renderProgressao() {
           </div>
         </div>
         <div class="card-body">
+          ${summaryLineHtml}
           <div class="chart-box" id="progChart-${idx}"></div>
           <details class="prog-details">
             <summary>Ver registros no período (${points.length} ${sesWord})</summary>
@@ -2246,8 +2721,8 @@ function renderLineChart(container, points, metric) {
   const gridLines = ticks.map((val) => {
     const y = yOf(val);
     return `
-      <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#e2e8f0" stroke-width="1"/>
-      <text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="11" fill="#64748b">${fmt(val, metric === "volume" ? 0 : dec)}</text>
+      <line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="var(--chart-grid)" stroke-width="1"/>
+      <text x="${padL - 8}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="11" fill="var(--chart-axis)">${fmt(val, metric === "volume" ? 0 : dec)}</text>
     `;
   }).join("");
 
@@ -2256,17 +2731,17 @@ function renderLineChart(container, points, metric) {
     const cx = xOf(i).toFixed(1);
     const cy = yOf(d.val).toFixed(1);
     return `
-      <circle cx="${cx}" cy="${cy}" r="5" fill="#0f766e" stroke="#fff" stroke-width="2"/>
-      <text x="${cx}" y="${(yOf(d.val) - 10).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="700" fill="#142b4f">${fmt(d.val, metric === "volume" ? 0 : 1)}</text>
-      <text x="${cx}" y="${H - 14}" text-anchor="middle" font-size="11" fill="#475569">${esc(d.date)}</text>
+      <circle cx="${cx}" cy="${cy}" r="5" fill="var(--chart-dot)" stroke="var(--surface)" stroke-width="2"/>
+      <text x="${cx}" y="${(yOf(d.val) - 10).toFixed(1)}" text-anchor="middle" font-size="11" font-weight="700" fill="var(--chart-label)">${fmt(d.val, metric === "volume" ? 0 : 1)}</text>
+      <text x="${cx}" y="${H - 14}" text-anchor="middle" font-size="11" fill="var(--chart-axis)">${esc(d.date)}</text>
     `;
   }).join("");
 
   container.innerHTML = `
     <svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${labelMap[metric]}">
-      <text x="${padL}" y="15" font-size="12" font-weight="700" fill="#142b4f">${labelMap[metric]}</text>
+      <text x="${padL}" y="15" font-size="12" font-weight="700" fill="var(--chart-label)">${labelMap[metric]}</text>
       ${gridLines}
-      ${valid.length > 1 ? `<polyline fill="none" stroke="#0f766e" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" points="${polyPts}"/>` : ""}
+      ${valid.length > 1 ? `<polyline fill="none" stroke="var(--chart-line)" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" points="${polyPts}"/>` : ""}
       ${dots}
     </svg>
   `;
@@ -2375,7 +2850,22 @@ function importBackupJson(file) {
 // INICIALIZAÇÃO
 // =============================================================================
 document.addEventListener("DOMContentLoaded", () => {
+  applyTheme(getSavedTheme());
   renderHeader();
+
+  const themeBtn = document.getElementById("btnThemeToggle");
+  if (themeBtn) themeBtn.addEventListener("click", toggleTheme);
+
+  const exFbModal = document.getElementById("exFeedbackModal");
+  const btnCloseExFb = document.getElementById("btnCloseExFeedback");
+  if (btnCloseExFb && exFbModal) {
+    btnCloseExFb.addEventListener("click", () => { exFbModal.hidden = true; });
+  }
+  if (exFbModal) {
+    exFbModal.addEventListener("click", (e) => {
+      if (e.target === exFbModal) exFbModal.hidden = true;
+    });
+  }
 
   document.getElementById("studentSelect").addEventListener("change", (e) => {
     state.activeStudentId = e.target.value;
