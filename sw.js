@@ -1,4 +1,4 @@
-const CACHE_NAME = "ficha-treino-pwa-v6";
+const CACHE_NAME = "ficha-treino-pwa-v7";
 const ASSETS = [
   "./",
   "./index.html",
@@ -7,6 +7,7 @@ const ASSETS = [
   "./manifest.json",
   "./icon-192.png",
   "./icon-512.png",
+  "./icon-maskable-512.png",
 ];
 
 self.addEventListener("install", (event) => {
