@@ -364,6 +364,7 @@ let activeTab = _uiInit.activeTab || "treino";
 let activeWorkoutId = _uiInit.activeWorkoutId || null;
 let activeSessionId = _uiInit.activeSessionId || null;
 let sessionViewMode = "edit"; // "edit" | "view" (somente leitura)
+let workoutScreenPhase = "run"; // "run" | "finish" (tela dedicada de treino)
 let focusExIdx = 0;
 let selectedProgressExKey = null;
 let progressMetric = "maxKg"; // maxKg | volume | rm1
@@ -1111,6 +1112,7 @@ function startNewSession(workout, copyPrev = true) {
   activeWorkoutId = workout.id;
   activeSessionId = ses.id;
   sessionViewMode = "edit";
+  workoutScreenPhase = "run";
   focusExIdx = 0;
   stopRestTimer();
   saveUiState();
@@ -1133,7 +1135,7 @@ function switchTab(tab) {
   activeTab = tab;
   saveUiState();
   if (tab !== "treino") {
-    document.body.classList.remove("has-focus-footer");
+    document.body.classList.remove("has-focus-footer", "is-workout-fullscreen");
   }
   document.querySelectorAll(".tab-btn").forEach((b) => {
     b.classList.toggle("active", b.dataset.tab === tab);
@@ -1311,7 +1313,7 @@ function renderTreino() {
   `;
 
   if (!exercises.length) {
-    document.body.classList.remove("has-focus-footer");
+    document.body.classList.remove("has-focus-footer", "is-workout-fullscreen");
     panel.innerHTML = `${rotationCardHtml}`;
     wireRotationCard(panel, student, lastCompleted);
     return;
@@ -1319,7 +1321,7 @@ function renderTreino() {
 
   // Modo somente leitura (Visualizar treino finalizado sem risco de edição)
   if (session && sessionViewMode === "view") {
-    document.body.classList.remove("has-focus-footer");
+    document.body.classList.remove("has-focus-footer", "is-workout-fullscreen");
     stopRestTimer();
     const sum = summarizeSession(workout, session);
     const durMin = getSessionDurationMinutes(session);
@@ -1411,23 +1413,53 @@ function renderTreino() {
     return;
   }
 
-  let focusCardHtml = "";
-  let focusFooterHtml = "";
-  let focusNavHtml = "";
-
+  // Quando não há sessão aberta, exibe só a Home limpa (calendário + iniciar treino)
   if (!session) {
+    document.body.classList.remove("has-focus-footer", "is-workout-fullscreen");
+    workoutScreenPhase = "run";
+    panel.innerHTML = `${rotationCardHtml}`;
+    wireRotationCard(panel, student, lastCompleted);
+    return;
+  }
+
+  // Tela limpa de encerramento ("Treino completo!")
+  if (workoutScreenPhase === "finish") {
+    document.body.classList.add("is-workout-fullscreen");
     document.body.classList.remove("has-focus-footer");
-  } else {
-    document.body.classList.add("has-focus-footer");
-    session.skipped = session.skipped || {};
-    session.pse = session.pse || {};
-    session.rir = session.rir || {};
+    stopRestTimer();
+    renderFinishScreen(panel, student, workout, session, exercises);
+    return;
+  }
 
-    if (focusExIdx < 0) focusExIdx = 0;
-    if (focusExIdx >= exercises.length) focusExIdx = exercises.length - 1;
+  // Tela cheia dedicada de execução (carrossel horizontal + barra superior enxuta + rodapé fixo)
+  document.body.classList.add("is-workout-fullscreen", "has-focus-footer");
+  session.skipped = session.skipped || {};
+  session.pse = session.pse || {};
+  session.rir = session.rir || {};
 
-    const ex = exercises[focusExIdx];
-    const nextEx = focusExIdx < exercises.length - 1 ? exercises[focusExIdx + 1] : null;
+  if (focusExIdx < 0) focusExIdx = 0;
+  if (focusExIdx >= exercises.length) focusExIdx = exercises.length - 1;
+
+  const restTimerBarHtml = `
+    <div class="focus-rest-wrap">
+      <div class="rest-timer-bar" id="restTimerBar" ${restTimer.active ? "" : "hidden"}>
+        <div class="rest-timer-content">
+          <div class="rest-timer-label">
+            <span>Descanso</span>
+            <span class="rest-timer-time" id="restTimerTime">${fmtMMSS(restTimer.remaining)}</span>
+          </div>
+          <div class="rest-timer-actions">
+            <button type="button" class="rest-timer-btn" id="btnRestMinus15">-15s</button>
+            <button type="button" class="rest-timer-btn" id="btnRestPlus30">+30s</button>
+            <button type="button" class="rest-timer-dismiss" id="btnRestSkip">Pular</button>
+          </div>
+        </div>
+        <div class="rest-timer-progress" id="restTimerProgress" style="width:${restTimer.total > 0 ? Math.round((restTimer.remaining / restTimer.total) * 100) : 0}%"></div>
+      </div>
+    </div>
+  `;
+
+  const slidesHtml = exercises.map((ex, exIdx) => {
     if (!session.logs[ex.key]) {
       session.logs[ex.key] = createDefaultSetsForExercise(ex);
     }
@@ -1457,94 +1489,73 @@ function renderTreino() {
       ? `<span class="pr-pill">★ PR: ${fmtKgCompact(pr.kg)} kg${pr.reps ? ` × ${pr.reps}` : ""}</span>`
       : `<span class="pr-pill pr-empty">★ Sem recorde ainda</span>`;
 
-    focusNavHtml = `
-      <div class="focus-nav-row">
-        <button type="button" class="btn btn-soft btn-sm focus-nav-btn" id="btnPrevFocusEx" ${focusExIdx === 0 ? "disabled" : ""}>← Anterior</button>
-        <span class="focus-counter">Atividade ${focusExIdx + 1} de ${exercises.length}</span>
-        <button type="button" class="btn btn-soft btn-sm focus-nav-btn" id="btnNextFocusEx" ${focusExIdx === exercises.length - 1 ? "disabled" : ""}>Próximo →</button>
-      </div>
-    `;
-
-    const restTimerBarHtml = `
-      <div class="rest-timer-bar" id="restTimerBar" ${restTimer.active ? "" : "hidden"}>
-        <div class="rest-timer-content">
-          <div class="rest-timer-label">
-            <span>Descanso</span>
-            <span class="rest-timer-time" id="restTimerTime">${fmtMMSS(restTimer.remaining)}</span>
-          </div>
-          <div class="rest-timer-actions">
-            <button type="button" class="rest-timer-btn" id="btnRestMinus15">-15s</button>
-            <button type="button" class="rest-timer-btn" id="btnRestPlus30">+30s</button>
-            <button type="button" class="rest-timer-dismiss" id="btnRestSkip">Pular</button>
-          </div>
-        </div>
-        <div class="rest-timer-progress" id="restTimerProgress" style="width:${restTimer.total > 0 ? Math.round((restTimer.remaining / restTimer.total) * 100) : 0}%"></div>
-      </div>
-    `;
-
     if (isSkipped) {
-      focusCardHtml = `
-        <article class="ex-card ex-card-v2 focus-card is-skipped" data-ex-card="${esc(ex.key)}">
-          <div class="ex-v2-head">
-            <div class="ex-v2-top">
-              <div class="ex-v2-group">
-                ${ex.ordem ? `<span class="ex-order">${esc(ex.ordem)}</span>` : ""}
-                <span class="ex-group-label">${esc(ex.group)}</span>
+      return `
+        <div class="focus-slide" data-slide-idx="${exIdx}">
+          <article class="ex-card ex-card-v2 focus-card is-skipped" data-ex-card="${esc(ex.key)}">
+            <div class="ex-v2-head">
+              <div class="ex-v2-top">
+                <div class="ex-v2-group">
+                  ${ex.ordem ? `<span class="ex-order">${esc(ex.ordem)}</span>` : ""}
+                  <span class="ex-group-label">${esc(ex.group)}</span>
+                </div>
+                <span class="badge badge-amber">⏭ Pulado</span>
+                <button type="button" class="skip-btn active" data-toggle-skip="${esc(ex.key)}">Desfazer pulo</button>
               </div>
-              <span class="badge badge-amber">⏭ Pulado</span>
-              <button type="button" class="skip-btn active" data-toggle-skip="${esc(ex.key)}">Desfazer pulo</button>
+              <h3 class="ex-v2-name" style="margin-bottom:4px;opacity:0.75">${esc(ex.nome)}</h3>
             </div>
-            <h3 class="ex-v2-name" style="margin-bottom:4px;opacity:0.75">${esc(ex.nome)}</h3>
-          </div>
-          <div class="skipped-box">
-            <input type="text" data-skip-reason="${esc(ex.key)}" value="${esc(skipInfo.reason || "")}" placeholder="Motivo (opcional): máquina ocupada, desconforto, tempo...">
-          </div>
-          <button type="button" class="ex-history-btn" data-view-prog="${esc(ex.key)}">
-            <span aria-hidden="true">↻</span>
-            <span>HISTÓRICO DA ATIVIDADE</span>
-          </button>
-        </article>
+            <div class="skipped-box">
+              <input type="text" data-skip-reason="${esc(ex.key)}" value="${esc(skipInfo.reason || "")}" placeholder="Motivo (opcional): máquina ocupada, desconforto, tempo...">
+            </div>
+            <button type="button" class="ex-history-btn" data-view-prog="${esc(ex.key)}">
+              <span aria-hidden="true">↻</span>
+              <span>HISTÓRICO DA ATIVIDADE</span>
+            </button>
+          </article>
+        </div>
       `;
-    } else {
-      const metaParts = [
-        `Alvo: <strong>${esc(ex.sets || 3)} × ${esc(ex.reps || "—")}</strong>`,
-        student.pausa ? `Pausa: <strong>${esc(student.pausa)}</strong>` : "",
-        student.velocidade ? `Cadência: <strong>${esc(student.velocidade)}</strong>` : "",
-        ex.obs ? `Obs.: <strong>${esc(ex.obs)}</strong>` : "",
-      ].filter(Boolean).join(" · ");
+    }
 
-      const prevDateLabel = prev ? `Último (${fmtDateShort(prev.date)})` : "Último treino";
+    const metaParts = [
+      `Alvo: <strong>${esc(ex.sets || 3)} × ${esc(ex.reps || "—")}</strong>`,
+      student.pausa ? `Pausa: <strong>${esc(student.pausa)}</strong>` : "",
+      student.velocidade ? `Cadência: <strong>${esc(student.velocidade)}</strong>` : "",
+      ex.obs ? `Obs.: <strong>${esc(ex.obs)}</strong>` : "",
+    ].filter(Boolean).join(" · ");
 
-      const setsRows = sets.map((st, idx) => {
-        const prevSet = prev?.sets?.[idx];
-        const prevHasData = prevSet && (num(prevSet.reps) !== null || num(prevSet.kg) !== null);
-        const prevRepsText = prevHasData && prevSet.reps !== "" && prevSet.reps !== null && prevSet.reps !== undefined
-          ? String(prevSet.reps)
-          : "—";
-        const prevKgText = prevHasData && num(prevSet.kg) !== null
-          ? `${fmtKgCompact(prevSet.kg)} kg`
-          : "—";
-        const prevCellHtml = prevHasData
-          ? `<button type="button" class="prev-set-btn" data-copy-prev="1" data-prev-reps="${esc(prevSet.reps ?? "")}" data-prev-kg="${esc(prevSet.kg ?? "")}" title="Toque para copiar para esta série">${esc(prevRepsText)}×${esc(prevKgText)}</button>`
-          : `<span class="prev-set-empty">—</span>`;
+    const prevDateLabel = prev ? `Último (${fmtDateShort(prev.date)})` : "Último treino";
 
-        return `
-          <div class="set-row ${st.done ? "done" : ""}" data-ex-key="${esc(ex.key)}" data-set-idx="${idx}">
-            <div class="set-label">${idx + 1}</div>
-            <input type="number" class="set-pill-input" inputmode="numeric" step="1" min="0" data-field="reps" value="${esc(st.reps)}" placeholder="${esc(ex.reps || "reps")}" aria-label="Repetições série ${idx + 1}">
-            <span class="set-mult" aria-hidden="true">×</span>
-            <input type="number" class="set-pill-input" inputmode="decimal" step="0.5" min="0" data-field="kg" value="${esc(st.kg)}" placeholder="kg" aria-label="Carga série ${idx + 1}">
-            <div class="set-prev-col">${prevCellHtml}</div>
-            <button type="button" class="set-check" data-action="toggle-done" title="Marcar série concluída" aria-label="Marcar série ${idx + 1} concluída">${st.done ? "✓" : ""}</button>
-          </div>
-        `;
-      }).join("");
+    const setsRows = sets.map((st, idx) => {
+      const prevSet = prev?.sets?.[idx];
+      const prevHasData = prevSet && (num(prevSet.reps) !== null || num(prevSet.kg) !== null);
+      const prevRepsText = prevHasData && prevSet.reps !== "" && prevSet.reps !== null && prevSet.reps !== undefined
+        ? String(prevSet.reps)
+        : "—";
+      const prevKgText = prevHasData && num(prevSet.kg) !== null
+        ? `${fmtKgCompact(prevSet.kg)} kg`
+        : "—";
+      const prevCellHtml = prevHasData
+        ? `<button type="button" class="prev-set-btn" data-copy-prev="1" data-prev-reps="${esc(prevSet.reps ?? "")}" data-prev-kg="${esc(prevSet.kg ?? "")}" title="Toque para copiar para esta série">${esc(prevRepsText)}×${esc(prevKgText)}</button>`
+        : `<span class="prev-set-empty">—</span>`;
 
-      const rirPillsHtml = RIR_OPTIONS.map((o) => `
-        <button type="button" class="rir-pill ${String(exRir) === o.v ? "active" : ""}" data-ex-rir="${esc(ex.key)}" data-rir-val="${o.v}">${o.label}</button>
-      `).join("");
+      return `
+        <div class="set-row ${st.done ? "done" : ""}" data-ex-key="${esc(ex.key)}" data-set-idx="${idx}">
+          <div class="set-label">${idx + 1}</div>
+          <input type="number" class="set-pill-input" inputmode="numeric" step="1" min="0" data-field="reps" value="${esc(st.reps)}" placeholder="${esc(ex.reps || "reps")}" aria-label="Repetições série ${idx + 1}">
+          <span class="set-mult" aria-hidden="true">×</span>
+          <input type="number" class="set-pill-input" inputmode="decimal" step="0.5" min="0" data-field="kg" value="${esc(st.kg)}" placeholder="kg" aria-label="Carga série ${idx + 1}">
+          <div class="set-prev-col">${prevCellHtml}</div>
+          <button type="button" class="set-check" data-action="toggle-done" title="Marcar série concluída" aria-label="Marcar série ${idx + 1} concluída">${st.done ? "✓" : ""}</button>
+        </div>
+      `;
+    }).join("");
 
-      focusCardHtml = `
+    const rirPillsHtml = RIR_OPTIONS.map((o) => `
+      <button type="button" class="rir-pill ${String(exRir) === o.v ? "active" : ""}" data-ex-rir="${esc(ex.key)}" data-rir-val="${o.v}">${o.label}</button>
+    `).join("");
+
+    return `
+      <div class="focus-slide" data-slide-idx="${exIdx}">
         <article class="ex-card ex-card-v2 focus-card" data-ex-card="${esc(ex.key)}">
           <div class="ex-v2-head">
             <div class="ex-v2-top">
@@ -1571,8 +1582,6 @@ function renderTreino() {
             </div>
             <div class="sets-table">${setsRows}</div>
 
-            ${restTimerBarHtml}
-
             <div class="rir-row">
               <span class="rir-label">RIR (opcional):</span>
               <div class="rir-pills">${rirPillsHtml}</div>
@@ -1596,190 +1605,193 @@ function renderTreino() {
             <span>HISTÓRICO DA ATIVIDADE</span>
           </button>
         </article>
-      `;
-    }
-
-    const segmentsHtml = exercises.map((item, i) => {
-      const sk = Boolean(session.skipped?.[item.key]?.skipped);
-      const itemSets = session.logs?.[item.key] || [];
-      const itemDone = itemSets.some((st) => st.done);
-      const cls = [
-        "focus-seg",
-        i === focusExIdx ? "current" : "",
-        sk ? "skipped" : itemDone ? "done" : "",
-      ].filter(Boolean).join(" ");
-      return `<button type="button" class="${cls}" data-jump-ex="${i}" title="${esc(item.nome)}" aria-label="Ir para ${esc(item.nome)}"></button>`;
-    }).join("");
-
-    focusFooterHtml = `
-      <footer class="focus-footer" aria-label="Controles do exercício atual">
-        <div class="focus-footer-inner">
-          <div class="focus-progress-top">
-            <span>${esc(workout.nome)}${nextEx ? ` · Próx.: <strong>${esc(nextEx.nome)}</strong>` : " · Último exercício"}</span>
-            <span class="focus-clock" id="focusClock">00:00</span>
-          </div>
-          <div class="focus-segments">${segmentsHtml}</div>
-          <div class="focus-footer-actions">
-            <button type="button" class="focus-btn-skip" id="btnFocusSkip">✕ Pular</button>
-            <button type="button" class="focus-btn-complete" id="btnFocusComplete">${nextEx ? "✓ Completar atividade" : "✓ Finalizar último"}</button>
-          </div>
-        </div>
-      </footer>
+      </div>
     `;
-  }
+  }).join("");
 
-  const cardsHtml = `${focusNavHtml}${focusCardHtml}`;
+  const curNextEx = focusExIdx < exercises.length - 1 ? exercises[focusExIdx + 1] : null;
+  const segmentsHtml = exercises.map((item, i) => {
+    const sk = Boolean(session.skipped?.[item.key]?.skipped);
+    const itemSets = session.logs?.[item.key] || [];
+    const itemDone = itemSets.some((st) => st.done);
+    const cls = [
+      "focus-seg",
+      i === focusExIdx ? "current" : "",
+      sk ? "skipped" : itemDone ? "done" : "",
+    ].filter(Boolean).join(" ");
+    return `<button type="button" class="${cls}" data-jump-ex="${i}" title="${esc(item.nome)}" aria-label="Ir para ${esc(item.nome)}"></button>`;
+  }).join("");
 
-  const completeActionHtml = session ? (
-    session.completed ? `
-      <div class="completed-banner">
-        <div>
-          <strong>✓ ${esc(workout.nome)} concluído</strong>
-          <span>${fmtCompletedStamp(session.completedAt, session.date)}${nextWorkout && nextWorkout.id !== workout.id ? ` · Próxima sessão: <strong>${esc(nextWorkout.nome)}</strong>` : ""}</span>
+  const topbarHtml = `
+    <header class="focus-topbar">
+      <div class="focus-topbar-left">
+        <button type="button" class="focus-icon-btn" id="btnCloseActiveSession" title="Voltar (mantém em andamento)" aria-label="Voltar">←</button>
+        <div class="focus-topbar-title">
+          <strong>${esc(workout.nome)}</strong>
+          <span>${esc(student.nome || "Aluno")} · ${session.completed ? "Editando concluído" : "Em andamento"}</span>
         </div>
-        <div class="completed-banner-actions">
-          <button type="button" class="btn btn-soft btn-sm" id="btnReopenSession">Reabrir</button>
-          ${nextWorkout ? `<button type="button" class="btn btn-primary btn-sm" id="btnGoNextAfterDone">Iniciar ${esc(nextWorkout.nome)}</button>` : ""}
+      </div>
+      <div class="focus-topbar-right">
+        <button type="button" class="focus-finish-pill" id="btnOpenFinishScreen">✓ Encerrar</button>
+        <div class="focus-menu-wrap">
+          <button type="button" class="focus-icon-btn" id="btnFocusMenu" title="Mais opções" aria-label="Mais opções" aria-expanded="false">⋮</button>
+          <div class="focus-menu-dropdown" id="focusMenuDropdown" hidden>
+            <div class="focus-menu-date">
+              <label for="sessionDateInput">Data da sessão</label>
+              <input type="date" id="sessionDateInput" value="${esc(session.date || todayISO())}">
+            </div>
+            ${session.completed ? `<button type="button" class="focus-menu-item" id="btnSwitchToView">👁 Visualizar (somente leitura)</button>` : ""}
+            <button type="button" class="focus-menu-item" id="btnMinimizeWorkout">↩ Minimizar treino</button>
+            <button type="button" class="focus-menu-item danger" id="btnDelSession">🗑 Cancelar / Excluir treino</button>
+          </div>
         </div>
       </div>
-    ` : `
-      <button type="button" class="btn-complete-workout" id="btnCompleteSession">
-        <span>✓ Concluir ${esc(workout.nome)}</span>
-      </button>
-    `
-  ) : "";
+    </header>
+  `;
 
-  const durMin = session ? getSessionDurationMinutes(session) : null;
-  const sPseNum = session ? num(session.sessionPse) : null;
-  const fosterLoadTxt = (durMin && sPseNum !== null)
-    ? ` · Carga interna: <strong>${durMin * sPseNum} UA</strong> (${durMin} min)`
-    : "";
-
-  const sessionPseCardHtml = session ? `
-    <div class="session-pse-card">
-      <div>
-        <strong style="color:var(--text);font-size:0.88rem">sPSE da sessão (ACSM / Foster)</strong>
-        <div style="font-size:0.76rem;color:var(--text-muted)">3–5 moderada · 6–8 vigorosa · 9–10 máxima${fosterLoadTxt}</div>
+  const focusFooterHtml = `
+    <footer class="focus-footer" aria-label="Controles do exercício atual">
+      <div class="focus-footer-inner">
+        <div class="focus-progress-top">
+          <span id="focusFooterMeta">${esc(workout.nome)}${curNextEx ? ` · Próx.: <strong>${esc(curNextEx.nome)}</strong>` : " · Último exercício"}</span>
+          <span class="focus-clock" id="focusClock">00:00</span>
+        </div>
+        <div class="focus-segments" id="focusSegments">${segmentsHtml}</div>
+        <div class="focus-footer-actions">
+          <button type="button" class="focus-btn-skip" id="btnFocusSkip">✕ Pular</button>
+          <button type="button" class="focus-btn-complete" id="btnFocusComplete">${curNextEx ? "✓ Completar atividade" : "✓ Encerrar treino"}</button>
+        </div>
       </div>
-      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-        <select id="sessionPseSelect" class="pse-select" style="max-width:230px">${pseOptionsHtml(session.sessionPse ?? "")}</select>
-        <span id="sessionPseBadge">${pseBadgeHtml(session.sessionPse ?? "")}</span>
-      </div>
-    </div>
-  ` : "";
-
-  const activeSessionBarHtml = session ? `
-    <div class="active-session-bar">
-      <div class="active-session-left">
-        <strong>${esc(workout.nome)}</strong>
-        ${session.completed
-          ? `<span class="badge badge-green">✓ Concluído</span>`
-          : `<span class="badge badge-blue">Em andamento</span>`}
-      </div>
-      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
-        <input type="date" id="sessionDateInput" value="${esc(session.date || todayISO())}" aria-label="Data da sessão" style="width:auto">
-        ${session.completed ? `<button type="button" class="btn btn-soft btn-sm" id="btnSwitchToView">Visualizar</button>` : ""}
-        <button type="button" class="btn btn-soft btn-sm" id="btnCloseActiveSession" title="Fechar visualização">Fechar</button>
-      </div>
-    </div>
-  ` : "";
+    </footer>
+  `;
 
   panel.innerHTML = `
-    ${rotationCardHtml}
-
-    ${activeSessionBarHtml}
-
-    ${cardsHtml}
-
-    ${sessionPseCardHtml}
-
-    ${completeActionHtml}
-
-    ${session ? `
-      <div class="card">
-        <div class="card-header slate">Observações desta sessão (${fmtDateBR(session.date)})</div>
-        <div class="card-body">
-          <textarea id="sessionObsInput" placeholder="Ex.: sentiu ombro no 2º set, aumentar 2 kg no próximo treino...">${esc(session.obs || "")}</textarea>
-        </div>
-      </div>
-    ` : ""}
-
+    ${topbarHtml}
+    ${restTimerBarHtml}
+    <div class="focus-counter-row">
+      <span class="focus-counter" id="focusCounterText">Atividade ${focusExIdx + 1} de ${exercises.length}</span>
+      <span style="font-size:0.72rem;color:var(--text-light)">Deslize pro lado</span>
+    </div>
+    <div class="focus-carousel" id="focusCarousel">${slidesHtml}</div>
     ${focusFooterHtml}
   `;
 
-  if (session) startSessionClock(session);
-  wireRotationCard(panel, student, lastCompleted);
+  startSessionClock(session);
+
+  // Posiciona o carrossel no exercício atual sem animação no render inicial
+  const carouselEl = panel.querySelector("#focusCarousel");
+  const syncFocusIndicator = () => {
+    const counterEl = panel.querySelector("#focusCounterText");
+    const metaEl = panel.querySelector("#focusFooterMeta");
+    const completeBtn = panel.querySelector("#btnFocusComplete");
+    const nextItem = focusExIdx < exercises.length - 1 ? exercises[focusExIdx + 1] : null;
+    if (counterEl) counterEl.textContent = `Atividade ${focusExIdx + 1} de ${exercises.length}`;
+    if (metaEl) {
+      metaEl.innerHTML = `${esc(workout.nome)}${nextItem ? ` · Próx.: <strong>${esc(nextItem.nome)}</strong>` : " · Último exercício"}`;
+    }
+    if (completeBtn) {
+      completeBtn.textContent = nextItem ? "✓ Completar atividade" : "✓ Encerrar treino";
+    }
+    panel.querySelectorAll("[data-jump-ex]").forEach((seg, i) => {
+      seg.classList.toggle("current", i === focusExIdx);
+    });
+  };
+  const scrollToFocusSlide = (idx, smooth = true) => {
+    if (!carouselEl) return;
+    const clamped = Math.max(0, Math.min(exercises.length - 1, idx));
+    focusExIdx = clamped;
+    const slide = carouselEl.querySelector(`[data-slide-idx="${clamped}"]`);
+    if (slide) {
+      const targetLeft = slide.offsetLeft - (carouselEl.clientWidth - slide.clientWidth) / 2;
+      carouselEl.scrollTo({ left: Math.max(0, targetLeft), behavior: smooth ? "smooth" : "auto" });
+    }
+    syncFocusIndicator();
+  };
+  requestAnimationFrame(() => scrollToFocusSlide(focusExIdx, false));
+
+  // Atualiza índice ao deslizar no carrossel (sem re-renderizar o DOM)
+  if (carouselEl && exercises.length > 1) {
+    let scrollTimer = null;
+    carouselEl.addEventListener("scroll", () => {
+      if (scrollTimer) clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(() => {
+        const center = carouselEl.scrollLeft + carouselEl.clientWidth / 2;
+        let bestIdx = focusExIdx;
+        let bestDist = Infinity;
+        carouselEl.querySelectorAll(".focus-slide").forEach((sl) => {
+          const slCenter = sl.offsetLeft + sl.clientWidth / 2;
+          const dist = Math.abs(slCenter - center);
+          if (dist < bestDist) {
+            bestDist = dist;
+            bestIdx = Number(sl.dataset.slideIdx) || 0;
+          }
+        });
+        if (bestIdx !== focusExIdx) {
+          focusExIdx = bestIdx;
+          syncFocusIndicator();
+        }
+      }, 90);
+    }, { passive: true });
+  }
+
+  // Menu ⋮ da topbar
+  const btnMenu = panel.querySelector("#btnFocusMenu");
+  const menuDrop = panel.querySelector("#focusMenuDropdown");
+  if (btnMenu && menuDrop) {
+    btnMenu.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const willOpen = menuDrop.hidden;
+      menuDrop.hidden = !willOpen;
+      btnMenu.setAttribute("aria-expanded", String(willOpen));
+    });
+    panel.addEventListener("click", (e) => {
+      if (!menuDrop.hidden && !e.target.closest(".focus-menu-wrap")) {
+        menuDrop.hidden = true;
+        btnMenu.setAttribute("aria-expanded", "false");
+      }
+    });
+  }
+
+  const closeToHome = () => {
+    activeSessionId = null;
+    sessionViewMode = "edit";
+    workoutScreenPhase = "run";
+    stopRestTimer();
+    saveUiState();
+    renderTreino();
+  };
+
+  const btnCloseActive = panel.querySelector("#btnCloseActiveSession");
+  if (btnCloseActive) btnCloseActive.addEventListener("click", closeToHome);
+  const btnMin = panel.querySelector("#btnMinimizeWorkout");
+  if (btnMin) btnMin.addEventListener("click", closeToHome);
+
+  const btnOpenFinish = panel.querySelector("#btnOpenFinishScreen");
+  if (btnOpenFinish) {
+    btnOpenFinish.addEventListener("click", () => {
+      workoutScreenPhase = "finish";
+      stopRestTimer();
+      renderTreino();
+      window.scrollTo({ top: 0, behavior: "auto" });
+    });
+  }
 
   const btnSwitchToView = panel.querySelector("#btnSwitchToView");
   if (btnSwitchToView && session) {
     btnSwitchToView.addEventListener("click", () => {
       sessionViewMode = "view";
+      workoutScreenPhase = "run";
       stopRestTimer();
-      renderTreino();
-    });
-  }
-  const btnCloseActive = panel.querySelector("#btnCloseActiveSession");
-  if (btnCloseActive && session) {
-    btnCloseActive.addEventListener("click", () => {
-      activeSessionId = null;
-      sessionViewMode = "edit";
-      stopRestTimer();
-      saveUiState();
       renderTreino();
     });
   }
 
-  // Navegação e controles do modo foco
-  const prevFocusBtn = panel.querySelector("#btnPrevFocusEx");
-  if (prevFocusBtn) {
-    prevFocusBtn.addEventListener("click", () => {
-      if (focusExIdx > 0) { focusExIdx -= 1; renderTreino(); }
-    });
-  }
-  const nextFocusBtn = panel.querySelector("#btnNextFocusEx");
-  if (nextFocusBtn) {
-    nextFocusBtn.addEventListener("click", () => {
-      if (focusExIdx < exercises.length - 1) { focusExIdx += 1; renderTreino(); }
-    });
-  }
   panel.querySelectorAll("[data-jump-ex]").forEach((btn) => {
     btn.addEventListener("click", () => {
-      focusExIdx = Number(btn.dataset.jumpEx) || 0;
-      renderTreino();
+      const targetIdx = Number(btn.dataset.jumpEx) || 0;
+      scrollToFocusSlide(targetIdx, true);
     });
   });
-
-  // Gesto de arrastar (swipe) no card de foco: direita -> próximo, esquerda -> anterior
-  const focusCardEl = panel.querySelector(".focus-card");
-  if (focusCardEl && exercises.length > 1) {
-    let swipeStartX = 0;
-    let swipeStartY = 0;
-    let swipeStartTime = 0;
-    let swipeIgnored = false;
-    focusCardEl.addEventListener("touchstart", (e) => {
-      if (e.touches.length !== 1) { swipeIgnored = true; return; }
-      const target = e.target;
-      swipeIgnored = Boolean(target && target.closest("input, textarea, select, button"));
-      if (swipeIgnored) return;
-      swipeStartX = e.touches[0].clientX;
-      swipeStartY = e.touches[0].clientY;
-      swipeStartTime = Date.now();
-    }, { passive: true });
-    focusCardEl.addEventListener("touchend", (e) => {
-      if (swipeIgnored || !e.changedTouches.length) return;
-      const dx = e.changedTouches[0].clientX - swipeStartX;
-      const dy = e.changedTouches[0].clientY - swipeStartY;
-      const dt = Date.now() - swipeStartTime;
-      if (dt > 700 || Math.abs(dx) < 65 || Math.abs(dx) <= Math.abs(dy) * 1.35) return;
-      if (dx > 0 && focusExIdx < exercises.length - 1) {
-        focusExIdx += 1;
-        renderTreino();
-      } else if (dx < 0 && focusExIdx > 0) {
-        focusExIdx -= 1;
-        renderTreino();
-      }
-    }, { passive: true });
-  }
 
   // Botões do timer único de descanso
   const btnRestMinus = panel.querySelector("#btnRestMinus15");
@@ -1798,7 +1810,9 @@ function renderTreino() {
       session.rir = session.rir || {};
       session.rir[exKey] = session.rir[exKey] === val ? "" : val;
       saveState();
-      renderTreino();
+      panel.querySelectorAll(`[data-ex-rir="${CSS.escape(exKey)}"]`).forEach((b) => {
+        b.classList.toggle("active", session.rir[exKey] === b.dataset.rirVal);
+      });
     });
   });
 
@@ -1999,6 +2013,14 @@ function renderTreino() {
         chk.textContent = st.done ? "✓" : "";
         saveState();
         updateExerciseStatsInline(session, exKey);
+        const exIdxSeg = exercises.findIndex((item) => item.key === exKey);
+        if (exIdxSeg >= 0) {
+          const segBtn = panel.querySelector(`[data-jump-ex="${exIdxSeg}"]`);
+          if (segBtn) {
+            const anyDone = (session.logs[exKey] || []).some((s) => s.done);
+            segBtn.classList.toggle("done", anyDone && !session.skipped?.[exKey]?.skipped);
+          }
+        }
         if (st.done) {
           const exObj = exercises.find((item) => item.key === exKey);
           const restSec = parseRestSeconds(student.pausa, exObj);
@@ -2053,6 +2075,139 @@ function renderTreino() {
       switchTab("progressao");
     });
   });
+}
+
+function renderFinishScreen(panel, student, workout, session, exercises) {
+  const sum = summarizeSession(workout, session);
+  const durMin = Math.max(1, getSessionDurationMinutes(session) || 1);
+  const sPseNum = num(session.sessionPse);
+  const getAcsmLabel = (v) => {
+    if (v === null || Number.isNaN(v)) return "Selecione de 0 a 10 (ACSM / Foster)";
+    if (v <= 1) return `${v} · Repouso / Muito leve`;
+    if (v === 2) return `${v} · Leve`;
+    if (v <= 5) return `${v} · Moderada`;
+    if (v <= 8) return `${v} · Vigorosa`;
+    return `${v} · Máxima`;
+  };
+  const spseButtons = Array.from({ length: 11 }, (_, i) => `
+    <button type="button" class="spse-num-btn ${sPseNum === i ? "active" : ""}" data-finish-spse="${i}">${i}</button>
+  `).join("");
+  const fosterTxt = sPseNum !== null ? ` · Carga interna: <strong>${durMin * sPseNum} UA</strong>` : "";
+
+  panel.innerHTML = `
+    <div class="finish-screen">
+      <header class="focus-topbar">
+        <div class="focus-topbar-left">
+          <button type="button" class="focus-icon-btn" id="btnBackToCarousel" title="Voltar para o treino" aria-label="Voltar">←</button>
+          <div class="focus-topbar-title">
+            <strong>Encerrar ${esc(workout.nome)}</strong>
+            <span>${esc(student.nome || "Aluno")}</span>
+          </div>
+        </div>
+      </header>
+
+      <div class="finish-screen-body">
+        <div class="finish-hero">
+          <div class="finish-medal" aria-hidden="true">
+            <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="8" r="6"></circle>
+              <path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"></path>
+              <path d="m9.5 8 1.8 1.8 3.2-3.3"></path>
+            </svg>
+          </div>
+          <h2>Treino completo!</h2>
+          <p>${esc(workout.nome)} · ${fmtDateBR(session.date)}</p>
+        </div>
+
+        <div class="finish-stats-grid">
+          <div class="finish-stat-card">
+            <div class="finish-stat-label">Duração</div>
+            <div class="finish-stat-value">${durMin} min</div>
+          </div>
+          <div class="finish-stat-card">
+            <div class="finish-stat-label">Volume</div>
+            <div class="finish-stat-value">${fmt(sum.volume, 0)} kg</div>
+          </div>
+          <div class="finish-stat-card">
+            <div class="finish-stat-label">Feitas</div>
+            <div class="finish-stat-value">${sum.doneSets} séries</div>
+          </div>
+        </div>
+
+        <div class="finish-spse-card">
+          <div class="finish-spse-head">
+            <strong>Esforço da sessão (sPSE · ACSM)</strong>
+            <span id="finishSpseLabel" style="font-size:0.78rem;color:var(--brand-text);font-weight:700">${getAcsmLabel(sPseNum)}</span>
+          </div>
+          <div class="finish-spse-grid">${spseButtons}</div>
+          <div class="finish-spse-meta" id="finishSpseMeta">
+            0–1 muito leve · 2 leve · 3–5 moderada · 6–8 vigorosa · 9–10 máxima${fosterTxt}
+          </div>
+        </div>
+
+        <div class="finish-obs-card">
+          <label for="finishObsInput">Observação do treino (opcional)</label>
+          <textarea id="finishObsInput" placeholder="Ex.: sentiu ombro, subiu carga no supino, reduzir pausa na próxima...">${esc(session.obs || "")}</textarea>
+        </div>
+
+        <button type="button" class="finish-primary-btn" id="btnFinishConfirm">Finalizar</button>
+      </div>
+    </div>
+  `;
+
+  const backBtn = panel.querySelector("#btnBackToCarousel");
+  if (backBtn) {
+    backBtn.addEventListener("click", () => {
+      workoutScreenPhase = "run";
+      renderTreino();
+    });
+  }
+
+  panel.querySelectorAll("[data-finish-spse]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const val = Number(btn.dataset.finishSpse);
+      session.sessionPse = String(val);
+      panel.querySelectorAll("[data-finish-spse]").forEach((b) => {
+        b.classList.toggle("active", Number(b.dataset.finishSpse) === val);
+      });
+      const lbl = panel.querySelector("#finishSpseLabel");
+      const meta = panel.querySelector("#finishSpseMeta");
+      if (lbl) lbl.textContent = getAcsmLabel(val);
+      if (meta) {
+        meta.innerHTML = `0–1 muito leve · 2 leve · 3–5 moderada · 6–8 vigorosa · 9–10 máxima · Carga interna: <strong>${durMin * val} UA</strong>`;
+      }
+      saveState();
+    });
+  });
+
+  const obsEl = panel.querySelector("#finishObsInput");
+  if (obsEl) {
+    obsEl.addEventListener("input", () => {
+      session.obs = obsEl.value;
+      saveState();
+    });
+  }
+
+  const confirmBtn = panel.querySelector("#btnFinishConfirm");
+  if (confirmBtn) {
+    confirmBtn.addEventListener("click", () => {
+      session.completed = true;
+      session.completedAt = session.completedAt || new Date().toISOString();
+      const next = getNextWorkoutInRotation(student);
+      activeSessionId = null;
+      sessionViewMode = "edit";
+      workoutScreenPhase = "run";
+      stopRestTimer();
+      saveState({ immediate: true });
+      showToast(
+        next && next.id !== workout.id
+          ? `${workout.nome} concluído! Próxima sessão: ${next.nome}`
+          : `${workout.nome} concluído!`
+      );
+      renderTreino();
+      window.scrollTo({ top: 0, behavior: "auto" });
+    });
+  }
 }
 
 function wireRotationCard(panel, student, lastCompleted) {
@@ -2267,12 +2422,19 @@ function openExFeedbackModal(student, workout, session, ex, nextEx) {
       modal.hidden = true;
       if (nextEx) {
         focusExIdx += 1;
-        renderTreino();
-        window.scrollTo({ top: 0, behavior: "smooth" });
+        const carousel = document.getElementById("focusCarousel");
+        const slide = carousel?.querySelector(`[data-slide-idx="${focusExIdx}"]`);
+        if (carousel && slide) {
+          const targetLeft = slide.offsetLeft - (carousel.clientWidth - slide.clientWidth) / 2;
+          carousel.scrollTo({ left: Math.max(0, targetLeft), behavior: "smooth" });
+        } else {
+          renderTreino();
+        }
       } else {
+        workoutScreenPhase = "finish";
+        stopRestTimer();
         renderTreino();
-        const compBtn = document.getElementById("btnCompleteSession");
-        if (compBtn) compBtn.scrollIntoView({ behavior: "smooth", block: "center" });
+        window.scrollTo({ top: 0, behavior: "auto" });
       }
     });
   }

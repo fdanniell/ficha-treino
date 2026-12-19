@@ -2597,3 +2597,409 @@ body.has-focus-footer .app-main {
   font-size: 0.72rem;
   word-break: break-all;
 }
+
+/* ==========================================================================
+   TELA DEDICADA DE TREINO (MODO IMERSIVO + CARROSSEL + TREINO COMPLETO)
+   ========================================================================== */
+
+body.is-workout-fullscreen .app-header,
+body.is-workout-fullscreen .app-tabs {
+  display: none !important;
+}
+
+body.is-workout-fullscreen .app-main {
+  max-width: 100%;
+  padding: 0;
+}
+
+body.is-workout-fullscreen.has-focus-footer .app-main {
+  padding-bottom: 132px;
+}
+
+.focus-topbar {
+  position: sticky;
+  top: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: calc(10px + env(safe-area-inset-top)) 14px 10px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--border);
+}
+
+.focus-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  flex: 1;
+}
+
+.focus-icon-btn {
+  width: 40px;
+  height: 40px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 1.15rem;
+  font-weight: 800;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  padding: 0;
+}
+
+.focus-icon-btn:active {
+  transform: scale(0.95);
+}
+
+.focus-topbar-title {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.15;
+}
+
+.focus-topbar-title strong {
+  font-size: 0.92rem;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.focus-topbar-title span {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.focus-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  position: relative;
+}
+
+.focus-finish-pill {
+  height: 40px;
+  padding: 0 15px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--text);
+  color: var(--bg);
+  font-size: 0.86rem;
+  font-weight: 800;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  white-space: nowrap;
+}
+
+.focus-finish-pill:active {
+  transform: scale(0.97);
+}
+
+.focus-menu-wrap {
+  position: relative;
+}
+
+.focus-menu-dropdown {
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  min-width: 220px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  box-shadow: var(--shadow-lg);
+  padding: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  z-index: 80;
+}
+
+.focus-menu-dropdown[hidden] {
+  display: none !important;
+}
+
+.focus-menu-date {
+  padding: 6px 8px 8px;
+  border-bottom: 1px dashed var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.focus-menu-date label {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.focus-menu-item {
+  width: 100%;
+  text-align: left;
+  padding: 9px 10px;
+  border-radius: 8px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 0.86rem;
+  font-weight: 700;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.focus-menu-item:hover {
+  background: var(--surface-alt);
+}
+
+.focus-menu-item.danger {
+  color: var(--red-txt);
+}
+
+/* Timer único fora do carrossel (acompanha enquanto desliza pro próximo card) */
+.focus-rest-wrap {
+  max-width: 680px;
+  margin: 8px auto 0;
+  padding: 0 14px;
+}
+
+.focus-rest-wrap .rest-timer-bar {
+  margin: 0;
+}
+
+.focus-counter-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  max-width: 680px;
+  margin: 10px auto 2px;
+  padding: 0 16px;
+}
+
+/* Carrossel horizontal com preview do card vizinho */
+.focus-carousel {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  overflow-x: auto;
+  overflow-y: visible;
+  scroll-snap-type: x mandatory;
+  -webkit-overflow-scrolling: touch;
+  padding: 8px 16px 18px;
+  scrollbar-width: none;
+}
+
+.focus-carousel::-webkit-scrollbar {
+  display: none;
+}
+
+.focus-slide {
+  flex: 0 0 calc(100% - 26px);
+  max-width: 560px;
+  scroll-snap-align: center;
+  scroll-snap-stop: always;
+}
+
+.focus-slide .focus-card {
+  margin: 0;
+  max-width: none;
+  width: 100%;
+}
+
+/* Tela limpa de encerramento ("Treino completo!") */
+.finish-screen {
+  min-height: 100vh;
+  background: var(--bg);
+  display: flex;
+  flex-direction: column;
+}
+
+.finish-screen-body {
+  flex: 1;
+  width: 100%;
+  max-width: 520px;
+  margin: 0 auto;
+  padding: 18px 16px calc(28px + env(safe-area-inset-bottom));
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.finish-hero {
+  text-align: center;
+  padding: 12px 10px 6px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+}
+
+.finish-medal {
+  width: 82px;
+  height: 82px;
+  border-radius: 999px;
+  background: var(--amber-bg);
+  border: 3px solid var(--amber-solid);
+  color: var(--amber-txt);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: var(--shadow);
+}
+
+.finish-hero h2 {
+  margin: 2px 0 0;
+  font-size: 1.55rem;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.finish-hero p {
+  margin: 0;
+  font-size: 0.86rem;
+  color: var(--text-muted);
+}
+
+.finish-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+}
+
+.finish-stat-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 10px 8px;
+  text-align: center;
+}
+
+.finish-stat-label {
+  font-size: 0.7rem;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.finish-stat-value {
+  margin-top: 2px;
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.finish-spse-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.finish-spse-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.finish-spse-head strong {
+  font-size: 0.88rem;
+  color: var(--text);
+}
+
+.finish-spse-grid {
+  display: grid;
+  grid-template-columns: repeat(6, 1fr);
+  gap: 6px;
+}
+
+.spse-num-btn {
+  height: 40px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-alt);
+  color: var(--text);
+  font-size: 0.92rem;
+  font-weight: 800;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.spse-num-btn.active {
+  background: var(--brand);
+  border-color: var(--brand);
+  color: #fff;
+}
+
+.finish-spse-meta {
+  font-size: 0.76rem;
+  color: var(--text-muted);
+  line-height: 1.35;
+}
+
+.finish-obs-card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.finish-obs-card label {
+  font-size: 0.82rem;
+  font-weight: 800;
+  color: var(--text);
+}
+
+.finish-obs-card textarea {
+  min-height: 86px;
+}
+
+.finish-primary-btn {
+  width: 100%;
+  padding: 14px 16px;
+  border-radius: 14px;
+  border: 1px solid var(--brand);
+  background: var(--brand);
+  color: #fff;
+  font-size: 1rem;
+  font-weight: 800;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.finish-primary-btn:hover {
+  background: var(--brand-hover);
+}
+
+@media print {
+  body.is-workout-fullscreen .app-header,
+  body.is-workout-fullscreen .app-tabs {
+    display: block !important;
+  }
+  .focus-topbar,
+  .finish-screen {
+    display: none !important;
+  }
+}
