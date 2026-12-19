@@ -531,12 +531,14 @@ function startSessionClock(session) {
     saveLocalOnly();
   }
   const tick = () => {
-    const el = document.getElementById("focusClock");
-    if (!el) return;
     const start = new Date(session.startedAt).getTime();
     const end = session.completed && session.completedAt ? new Date(session.completedAt).getTime() : Date.now();
     const sec = Math.max(0, Math.floor((end - start) / 1000));
-    el.textContent = fmtMMSS(sec);
+    const formatted = fmtMMSS(sec);
+    const focusEl = document.getElementById("focusClock");
+    if (focusEl) focusEl.textContent = formatted;
+    const homeEl = document.getElementById("homeInProgressClock");
+    if (homeEl) homeEl.textContent = formatted;
   };
   tick();
   if (!session.completed) {
@@ -981,6 +983,20 @@ function getLastCompletedWorkoutInfo(student) {
   return best;
 }
 
+function getInProgressWorkoutInfo(student) {
+  let best = null;
+  (student?.workouts || []).forEach((w, wIdx) => {
+    (w.sessions || []).forEach((s) => {
+      if (s.completed) return;
+      const stamp = s.startedAt || `${s.date || ""}T00:00:00`;
+      if (!best || stamp > best.stamp) {
+        best = { workout: w, workoutIdx: wIdx, session: s, stamp };
+      }
+    });
+  });
+  return best;
+}
+
 function getNextWorkoutInRotation(student) {
   const workouts = student?.workouts || [];
   if (!workouts.length) return null;
@@ -1205,6 +1221,7 @@ function renderTreino() {
   const panel = document.getElementById("panel-treino");
 
   const lastCompleted = getLastCompletedWorkoutInfo(student);
+  const inProgressInfo = getInProgressWorkoutInfo(student);
   const nextWorkout = getNextWorkoutInRotation(student);
   const weekDays = getWeekStripDays(student);
   const rotationOptions = (student.workouts || []).map((w) => {
@@ -1296,10 +1313,27 @@ function renderTreino() {
 
   const totalHistCount = getAllSessionsForStudent(student).length;
 
-  const rotationCardHtml = `
-    <div class="rotation-card">
-      ${weekStripHtml}
-      ${weekDayDetailHtml}
+  let rotationActionHtml = "";
+  if (inProgressInfo) {
+    const ipW = inProgressInfo.workout;
+    const ipS = inProgressInfo.session;
+    const ipSum = summarizeSession(ipW, ipS);
+    const ipTotalEx = (ipW.exercises || []).length;
+    const ipGroups = getWorkoutGroupsSummary(ipW);
+    rotationActionHtml = `
+      <div class="rotation-inprogress">
+        <div class="ip-head">
+          <div class="ip-kicker"><span class="ip-dot"></span>Treino em andamento</div>
+          <span class="ip-clock" id="homeInProgressClock">--:--</span>
+        </div>
+        <div class="ip-title">${esc(ipW.nome)}</div>
+        <div class="ip-meta">${esc(ipGroups)}${ipTotalEx ? ` · ${ipSum.doneEx}/${ipTotalEx} ex.` : ""} · ${fmtDateBR(ipS.date)}</div>
+        <button type="button" class="btn btn-primary rotation-resume-btn" id="btnResumeInProgress">Acessar treino em andamento</button>
+        <button type="button" class="btn btn-soft rotation-hist-btn" id="btnOpenHistory">📋 Histórico${totalHistCount ? ` (${totalHistCount})` : ""}</button>
+      </div>
+    `;
+  } else {
+    rotationActionHtml = `
       <div class="rotation-body">
         <div class="rotation-info">
           <div class="rotation-kicker">Próxima sessão na sequência (${(student.workouts || []).map((w) => esc(w.nome.replace(/^Treino\s+/i, ""))).join(" → ")})</div>
@@ -1308,6 +1342,14 @@ function renderTreino() {
         <button type="button" class="btn btn-primary rotation-start-btn" id="btnStartNextWorkout">▶ Iniciar treino</button>
         <button type="button" class="btn btn-soft rotation-hist-btn" id="btnOpenHistory">📋 Histórico${totalHistCount ? ` (${totalHistCount})` : ""}</button>
       </div>
+    `;
+  }
+
+  const rotationCardHtml = `
+    <div class="rotation-card">
+      ${weekStripHtml}
+      ${weekDayDetailHtml}
+      ${rotationActionHtml}
       ${lastCompletedHtml}
     </div>
   `;
@@ -1315,7 +1357,8 @@ function renderTreino() {
   if (!exercises.length) {
     document.body.classList.remove("has-focus-footer", "is-workout-fullscreen");
     panel.innerHTML = `${rotationCardHtml}`;
-    wireRotationCard(panel, student, lastCompleted);
+    wireRotationCard(panel, student, lastCompleted, inProgressInfo);
+    if (inProgressInfo) startSessionClock(inProgressInfo.session);
     return;
   }
 
@@ -1392,7 +1435,8 @@ function renderTreino() {
         </div>
       </div>
     `;
-    wireRotationCard(panel, student, lastCompleted);
+    wireRotationCard(panel, student, lastCompleted, inProgressInfo);
+    if (inProgressInfo) startSessionClock(inProgressInfo.session);
     const btnSwitchEdit = panel.querySelector("#btnSwitchToEdit");
     if (btnSwitchEdit) {
       btnSwitchEdit.addEventListener("click", () => {
@@ -1418,7 +1462,8 @@ function renderTreino() {
     document.body.classList.remove("has-focus-footer", "is-workout-fullscreen");
     workoutScreenPhase = "run";
     panel.innerHTML = `${rotationCardHtml}`;
-    wireRotationCard(panel, student, lastCompleted);
+    wireRotationCard(panel, student, lastCompleted, inProgressInfo);
+    if (inProgressInfo) startSessionClock(inProgressInfo.session);
     return;
   }
 
@@ -2210,10 +2255,24 @@ function renderFinishScreen(panel, student, workout, session, exercises) {
   }
 }
 
-function wireRotationCard(panel, student, lastCompleted) {
+function wireRotationCard(panel, student, lastCompleted, inProgressInfo) {
   const startBtn = panel.querySelector("#btnStartNextWorkout");
+  const resumeBtn = panel.querySelector("#btnResumeInProgress");
   const histBtn = panel.querySelector("#btnOpenHistory");
   const sel = panel.querySelector("#nextWorkoutSelect");
+
+  if (resumeBtn && inProgressInfo) {
+    resumeBtn.addEventListener("click", () => {
+      activeWorkoutId = inProgressInfo.workout.id;
+      activeSessionId = inProgressInfo.session.id;
+      sessionViewMode = "edit";
+      workoutScreenPhase = "run";
+      stopRestTimer();
+      saveUiState();
+      renderTreino();
+      window.scrollTo({ top: 0, behavior: "auto" });
+    });
+  }
 
   const getSelectedWk = () => {
     if (!sel) return student.workouts?.[0] || null;
