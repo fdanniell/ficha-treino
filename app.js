@@ -749,7 +749,9 @@ function fmtKgCompact(v) {
 
 function createDefaultSetsForExercise(ex) {
   const count = Math.max(1, Number(ex.sets) || 3);
-  const defaultReps = String(ex.reps ?? "").replace(/[^\d]/g, "") || "";
+  const rawReps = String(ex.reps ?? "").trim();
+  const isSingleNum = /^\d+$/.test(rawReps);
+  const defaultReps = isSingleNum ? rawReps : "";
   const defaultKg = num(ex.pesoRef) !== null ? String(num(ex.pesoRef)) : "";
   return Array.from({ length: count }, () => ({
     kg: defaultKg,
@@ -1724,7 +1726,7 @@ function renderFicha() {
               </div>
               <div>
                 <label>Reps</label>
-                <input type="text" data-cfg="reps" value="${esc(sel.reps || "")}" placeholder="12">
+                <input type="text" data-cfg="reps" value="${esc(sel.reps || "")}" placeholder="8-12">
               </div>
               <div>
                 <label>Peso ref.</label>
@@ -1852,7 +1854,7 @@ function renderFicha() {
           nome,
           ordem: String(workout.exercises.length + 1),
           sets: 3,
-          reps: "12",
+          reps: "8-12",
           pesoRef: "",
           obs: "",
         });
@@ -1897,7 +1899,7 @@ function renderFicha() {
           nome,
           ordem: String(workout.exercises.length + 1),
           sets: 3,
-          reps: "12",
+          reps: "8-12",
           pesoRef: "",
           obs: "",
         });
