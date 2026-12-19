@@ -520,11 +520,15 @@ function getSessionDurationMinutes(session) {
   return Math.max(1, Math.round((end - start) / 60000));
 }
 
-function startSessionClock(session) {
+function stopSessionClock() {
   if (sessionClockInterval) {
     clearInterval(sessionClockInterval);
     sessionClockInterval = null;
   }
+}
+
+function startSessionClock(session) {
+  stopSessionClock();
   if (!session) return;
   if (!session.startedAt) {
     session.startedAt = new Date().toISOString();
@@ -1100,6 +1104,19 @@ function fmtCompletedStamp(isoOrStamp, fallbackDate) {
 }
 
 function startNewSession(workout, copyPrev = true) {
+  const student = getStudent();
+  const existing = getInProgressWorkoutInfo(student);
+  if (existing) {
+    activeWorkoutId = existing.workout.id;
+    activeSessionId = existing.session.id;
+    sessionViewMode = "edit";
+    workoutScreenPhase = "run";
+    stopRestTimer();
+    saveUiState();
+    showToast(`Você já tem ${existing.workout.nome} em andamento. Retomando.`);
+    renderTreino();
+    return;
+  }
   const sorted = getSortedSessions(workout);
   const prev = sorted.length ? sorted[sorted.length - 1] : null;
   const logs = {};
@@ -1359,6 +1376,7 @@ function renderTreino() {
     panel.innerHTML = `${rotationCardHtml}`;
     wireRotationCard(panel, student, lastCompleted, inProgressInfo);
     if (inProgressInfo) startSessionClock(inProgressInfo.session);
+    else stopSessionClock();
     return;
   }
 
@@ -1464,6 +1482,7 @@ function renderTreino() {
     panel.innerHTML = `${rotationCardHtml}`;
     wireRotationCard(panel, student, lastCompleted, inProgressInfo);
     if (inProgressInfo) startSessionClock(inProgressInfo.session);
+    else stopSessionClock();
     return;
   }
 
@@ -2002,12 +2021,50 @@ function renderTreino() {
   const delSessionBtn = panel.querySelector("#btnDelSession");
   if (delSessionBtn && session) {
     delSessionBtn.addEventListener("click", () => {
-      if (!confirm(`Excluir a sessão de ${fmtDateBR(session.date)}?`)) return;
+      const isInProgress = !session.completed;
+      const confirmMsg = isInProgress
+        ? `Cancelar e excluir o treino em andamento (${workout.nome})?`
+        : `Excluir a sessão concluída de ${fmtDateBR(session.date)}?`;
+      if (!confirm(confirmMsg)) return;
+
       workout.sessions = workout.sessions.filter((s) => s.id !== session.id);
+
+      let removedExtra = 0;
+      if (isInProgress) {
+        let otherCount = 0;
+        (student.workouts || []).forEach((w) => {
+          otherCount += (w.sessions || []).filter((s) => !s.completed).length;
+        });
+        if (otherCount > 0) {
+          const cleanAll = confirm(
+            `Também existem ${otherCount} treino(s) antigo(s) em andamento abertos. Cancelar e remover todos eles agora? (Treinos concluídos não são apagados.)`
+          );
+          if (cleanAll) {
+            (student.workouts || []).forEach((w) => {
+              const before = (w.sessions || []).length;
+              w.sessions = (w.sessions || []).filter((s) => s.completed);
+              removedExtra += before - w.sessions.length;
+            });
+          }
+        }
+      }
+
       activeSessionId = null;
-      saveState();
+      sessionViewMode = "edit";
+      workoutScreenPhase = "run";
+      stopRestTimer();
+      stopSessionClock();
+      saveUiState();
+      saveState({ immediate: true });
       renderTreino();
-      showToast("Sessão excluída.");
+      window.scrollTo({ top: 0, behavior: "auto" });
+      showToast(
+        removedExtra > 0
+          ? `Treino cancelado (${1 + removedExtra} em andamento removidos).`
+          : isInProgress
+            ? "Treino cancelado."
+            : "Sessão excluída."
+      );
     });
   }
 
