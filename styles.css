@@ -234,7 +234,7 @@ html, body {
 .tab-btn.active {
   color: var(--navy);
   border-bottom-color: var(--teal);
-  background: #f0fdfa;
+  background: var(--brand-soft);
 }
 
 /* Main */
@@ -365,9 +365,9 @@ textarea {
 }
 
 input:focus, select:focus, textarea:focus {
-  outline: 2px solid rgba(15, 118, 110, 0.35);
-  border-color: var(--teal);
-  background: #fff;
+  outline: 2px solid rgba(220, 38, 38, 0.35);
+  border-color: var(--brand);
+  background: var(--input-bg);
 }
 
 textarea {
@@ -521,15 +521,15 @@ textarea {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  background: #fff;
+  background: var(--surface);
   border: 1px solid var(--border);
   border-radius: 10px;
   padding: 8px 10px;
 }
 
 .wdd-item.active {
-  border-color: var(--teal);
-  background: #f0fdfa;
+  border-color: var(--brand);
+  background: var(--brand-soft);
 }
 
 .wdd-info {
@@ -854,8 +854,8 @@ textarea {
 }
 
 .set-row.done {
-  background: #f0fdf4;
-  border-color: #86efac;
+  background: var(--green-bg);
+  border-color: rgba(34, 197, 94, 0.45);
 }
 
 .set-label {
@@ -879,8 +879,8 @@ textarea {
   padding: 9px 4px;
   border-radius: 12px;
   border: 1.5px solid var(--input-border);
-  background: #fff;
-  color: var(--navy);
+  background: var(--input-bg);
+  color: var(--text);
 }
 
 .set-row input.set-pill-input:focus {
@@ -1028,8 +1028,8 @@ textarea {
 }
 
 .catalog-item.selected {
-  background: #f0fdfa;
-  border-color: var(--teal);
+  background: var(--brand-soft);
+  border-color: var(--brand);
 }
 
 .catalog-top {
@@ -1063,7 +1063,8 @@ textarea {
 .catalog-fields input {
   padding: 5px 7px;
   font-size: 0.82rem;
-  background: #fff;
+  background: var(--input-bg);
+  color: var(--text);
 }
 
 .catalog-fields label {
@@ -1084,7 +1085,8 @@ textarea {
 }
 
 .add-custom-row input {
-  background: #fff;
+  background: var(--input-bg);
+  color: var(--text);
   font-size: 0.85rem;
 }
 
@@ -1341,8 +1343,8 @@ table.data-table th.num {
 }
 
 .hist-item.active {
-  border-color: var(--teal);
-  background: #f0fdfa;
+  border-color: var(--brand);
+  background: var(--brand-soft);
 }
 
 .hist-item-top {
@@ -1370,7 +1372,7 @@ table.data-table th.num {
 .hist-item-obs {
   font-size: 0.8rem;
   color: var(--text);
-  background: #fff;
+  background: var(--surface);
   border-radius: 8px;
   padding: 6px 8px;
   border: 1px dashed var(--border);
@@ -1386,7 +1388,7 @@ table.data-table th.num {
 /* Skip & PSE (RPE 0–10) */
 .ex-card.is-skipped {
   opacity: 0.82;
-  background: #f8fafc;
+  background: var(--surface-alt);
   border-style: dashed;
 }
 
@@ -1449,7 +1451,8 @@ table.data-table th.num {
   padding: 5px 8px;
   font-size: 0.84rem;
   font-weight: 600;
-  background: #fff;
+  background: var(--input-bg);
+  color: var(--text);
 }
 
 .pse-badge {
@@ -1873,10 +1876,18 @@ input, select, textarea,
 
 [data-theme="dark"] .rotation-select,
 [data-theme="dark"] .pse-select,
-[data-theme="dark"] .student-select {
+[data-theme="dark"] .student-select,
+[data-theme="dark"] .catalog-fields input,
+[data-theme="dark"] .add-custom-row input,
+[data-theme="dark"] .set-row input.set-pill-input {
   background: #1e1e24;
   color: #f4f4f5;
   border-color: #3a3a45;
+}
+
+[data-theme="dark"] input::placeholder,
+[data-theme="dark"] textarea::placeholder {
+  color: #71717a;
 }
 
 [data-theme="dark"] .data-table th {
