@@ -363,6 +363,7 @@ const _uiInit = loadUiState();
 let activeTab = _uiInit.activeTab || "treino";
 let activeWorkoutId = _uiInit.activeWorkoutId || null;
 let activeSessionId = _uiInit.activeSessionId || null;
+let sessionViewMode = "edit"; // "edit" | "view" (somente leitura)
 let focusExIdx = 0;
 let selectedProgressExKey = null;
 let progressMetric = "maxKg"; // maxKg | volume | rm1
@@ -851,15 +852,12 @@ function getSortedSessions(workout) {
 }
 
 function ensureSession(workout) {
+  if (!activeSessionId) return null;
   const sessions = getSortedSessions(workout);
-  if (!sessions.length) {
+  const s = sessions.find((x) => x.id === activeSessionId);
+  if (!s) {
     activeSessionId = null;
     return null;
-  }
-  let s = sessions.find((x) => x.id === activeSessionId);
-  if (!s) {
-    s = sessions[sessions.length - 1];
-    activeSessionId = s.id;
   }
   return s;
 }
@@ -1112,6 +1110,7 @@ function startNewSession(workout, copyPrev = true) {
   workout.sessions.push(ses);
   activeWorkoutId = workout.id;
   activeSessionId = ses.id;
+  sessionViewMode = "edit";
   focusExIdx = 0;
   stopRestTimer();
   saveUiState();
@@ -1252,6 +1251,18 @@ function renderTreino() {
       ${selectedDayObj.sessions.length ? selectedDayObj.sessions.map(({ workout: w, session: s }) => {
         const sum = summarizeSession(w, s);
         const isCurrent = session && w.id === activeWorkoutId && s.id === session.id;
+        const actionsHtml = s.completed
+          ? `
+            <div class="wdd-actions">
+              <button type="button" class="btn btn-soft btn-sm" data-wd-wk="${esc(w.id)}" data-wd-view="${esc(s.id)}">Visualizar</button>
+              <button type="button" class="btn btn-primary btn-sm" data-wd-wk="${esc(w.id)}" data-wd-open="${esc(s.id)}">Editar</button>
+            </div>
+          `
+          : `
+            <div class="wdd-actions">
+              <button type="button" class="btn btn-primary btn-sm" data-wd-wk="${esc(w.id)}" data-wd-open="${esc(s.id)}">${isCurrent ? "Aberta" : "Abrir"}</button>
+            </div>
+          `;
         return `
           <div class="wdd-item ${isCurrent ? "active" : ""}">
             <div class="wdd-info">
@@ -1264,7 +1275,7 @@ function renderTreino() {
               </div>
               <div class="wdd-meta">${esc(getWorkoutGroupsSummary(w))} · ${sum.doneEx} ex. · ${fmt(sum.totalVol, 0)} kg</div>
             </div>
-            <button type="button" class="btn btn-soft btn-sm" data-wd-wk="${esc(w.id)}" data-wd-open="${esc(s.id)}">${isCurrent ? "Aberta" : "Abrir / Editar"}</button>
+            ${actionsHtml}
           </div>
         `;
       }).join("") : `<div class="wdd-empty">Nenhum treino registrado neste dia.</div>`}
@@ -1274,7 +1285,10 @@ function renderTreino() {
   const lastCompletedHtml = lastCompleted ? `
     <div class="last-done-row">
       <span class="last-done-badge">✓ Último concluído: <strong>${esc(lastCompleted.workout.nome)}</strong> · ${fmtCompletedStamp(lastCompleted.session.completedAt, lastCompleted.session.date)}</span>
-      <button type="button" class="btn btn-soft btn-sm" id="btnViewLastDone">Ver</button>
+      <div class="last-done-actions">
+        <button type="button" class="btn btn-soft btn-sm" id="btnViewLastDone">Visualizar</button>
+        <button type="button" class="btn btn-soft btn-sm" id="btnEditLastDone">Editar</button>
+      </div>
     </div>
   ` : "";
 
@@ -1300,6 +1314,100 @@ function renderTreino() {
     document.body.classList.remove("has-focus-footer");
     panel.innerHTML = `${rotationCardHtml}`;
     wireRotationCard(panel, student, lastCompleted);
+    return;
+  }
+
+  // Modo somente leitura (Visualizar treino finalizado sem risco de edição)
+  if (session && sessionViewMode === "view") {
+    document.body.classList.remove("has-focus-footer");
+    stopRestTimer();
+    const sum = summarizeSession(workout, session);
+    const durMin = getSessionDurationMinutes(session);
+    const sPseNum = num(session.sessionPse);
+    const exSummaryHtml = exercises.map((ex) => {
+      const sk = session.skipped?.[ex.key];
+      if (sk?.skipped) {
+        return `
+          <div class="ro-ex-item is-skipped">
+            <div class="ro-ex-head">
+              <strong>${esc(ex.nome)}</strong>
+              <span class="badge badge-amber">⏭ Pulado</span>
+            </div>
+            ${sk.reason ? `<div class="ro-ex-note">${esc(sk.reason)}</div>` : ""}
+          </div>
+        `;
+      }
+      const sets = session.logs?.[ex.key] || [];
+      const st = computeExerciseLogStats(sets);
+      const rirVal = session.rir?.[ex.key];
+      const setsList = sets
+        .filter((s) => num(s.kg) !== null || num(s.reps) !== null)
+        .map((s, i) => `<span class="ro-set-chip ${s.done ? "done" : ""}">S${i + 1}: <strong>${esc(s.reps || "0")}×${fmtKgCompact(s.kg)}kg</strong>${s.done ? " ✓" : ""}</span>`)
+        .join("");
+      return `
+        <div class="ro-ex-item">
+          <div class="ro-ex-head">
+            <div>
+              <span class="ro-ex-group">${esc(ex.group)}</span>
+              <strong>${esc(ex.nome)}</strong>
+            </div>
+            ${rirVal ? `<span class="badge badge-blue">RIR ${esc(rirVal)}</span>` : ""}
+          </div>
+          <div class="ro-sets-row">${setsList || `<span class="ro-ex-note">Sem séries registradas.</span>`}</div>
+          <div class="ro-ex-meta">
+            <span>Máx.: <strong>${st.maxKg !== null ? fmtKgCompact(st.maxKg) + " kg" : "—"}</strong></span>
+            <span>Vol.: <strong>${fmt(st.volume, 0)} kg</strong></span>
+            <span>1RM est.: <strong>${st.bestRm1 ? fmt(st.bestRm1, 1) + " kg" : "—"}</strong></span>
+          </div>
+        </div>
+      `;
+    }).join("");
+
+    panel.innerHTML = `
+      ${rotationCardHtml}
+      <div class="card readonly-session-card">
+        <div class="card-header slate ro-card-head">
+          <div>
+            <strong>${esc(workout.nome)}</strong>
+            <span class="ro-date"> · ${fmtDateBR(session.date)}</span>
+            ${session.completed ? `<span class="badge badge-green" style="margin-left:6px">✓ Concluído</span>` : `<span class="badge badge-blue" style="margin-left:6px">Em andamento</span>`}
+          </div>
+          <div class="ro-head-actions">
+            <button type="button" class="btn btn-primary btn-sm" id="btnSwitchToEdit">Editar</button>
+            <button type="button" class="btn btn-soft btn-sm" id="btnCloseSessionView">Fechar</button>
+          </div>
+        </div>
+        <div class="card-body">
+          <div class="ro-summary-bar">
+            <span>Exercícios: <strong>${sum.doneEx}</strong></span>
+            ${sum.skipCount ? `<span>Pulados: <strong>${sum.skipCount}</strong></span>` : ""}
+            <span>Volume total: <strong>${fmt(sum.totalVol, 0)} kg</strong></span>
+            ${durMin ? `<span>Duração: <strong>${durMin} min</strong></span>` : ""}
+            ${sPseNum !== null ? `<span>sPSE: <strong>${sPseNum}</strong>${durMin ? ` (${durMin * sPseNum} UA)` : ""}</span>` : ""}
+          </div>
+          <div class="ro-ex-list">${exSummaryHtml}</div>
+          ${session.obs ? `<div class="ro-obs-box"><strong>Observações:</strong> ${esc(session.obs)}</div>` : ""}
+        </div>
+      </div>
+    `;
+    wireRotationCard(panel, student, lastCompleted);
+    const btnSwitchEdit = panel.querySelector("#btnSwitchToEdit");
+    if (btnSwitchEdit) {
+      btnSwitchEdit.addEventListener("click", () => {
+        sessionViewMode = "edit";
+        focusExIdx = 0;
+        renderTreino();
+      });
+    }
+    const btnCloseView = panel.querySelector("#btnCloseSessionView");
+    if (btnCloseView) {
+      btnCloseView.addEventListener("click", () => {
+        activeSessionId = null;
+        sessionViewMode = "edit";
+        saveUiState();
+        renderTreino();
+      });
+    }
     return;
   }
 
@@ -1568,7 +1676,11 @@ function renderTreino() {
           ? `<span class="badge badge-green">✓ Concluído</span>`
           : `<span class="badge badge-blue">Em andamento</span>`}
       </div>
-      <input type="date" id="sessionDateInput" value="${esc(session.date || todayISO())}" aria-label="Data da sessão" style="width:auto">
+      <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+        <input type="date" id="sessionDateInput" value="${esc(session.date || todayISO())}" aria-label="Data da sessão" style="width:auto">
+        ${session.completed ? `<button type="button" class="btn btn-soft btn-sm" id="btnSwitchToView">Visualizar</button>` : ""}
+        <button type="button" class="btn btn-soft btn-sm" id="btnCloseActiveSession" title="Fechar visualização">Fechar</button>
+      </div>
     </div>
   ` : "";
 
@@ -1597,6 +1709,25 @@ function renderTreino() {
 
   if (session) startSessionClock(session);
   wireRotationCard(panel, student, lastCompleted);
+
+  const btnSwitchToView = panel.querySelector("#btnSwitchToView");
+  if (btnSwitchToView && session) {
+    btnSwitchToView.addEventListener("click", () => {
+      sessionViewMode = "view";
+      stopRestTimer();
+      renderTreino();
+    });
+  }
+  const btnCloseActive = panel.querySelector("#btnCloseActiveSession");
+  if (btnCloseActive && session) {
+    btnCloseActive.addEventListener("click", () => {
+      activeSessionId = null;
+      sessionViewMode = "edit";
+      stopRestTimer();
+      saveUiState();
+      renderTreino();
+    });
+  }
 
   // Navegação e controles do modo foco
   const prevFocusBtn = panel.querySelector("#btnPrevFocusEx");
@@ -1938,6 +2069,11 @@ function wireRotationCard(panel, student, lastCompleted) {
     btn.addEventListener("click", () => {
       const iso = btn.dataset.weekDay;
       selectedWeekDayISO = selectedWeekDayISO === iso ? null : iso;
+      // Ao clicar num dia, não deixa nenhum treino aberto automaticamente (evita edição acidental)
+      activeSessionId = null;
+      sessionViewMode = "edit";
+      stopRestTimer();
+      saveUiState();
       renderTreino();
     });
   });
@@ -1950,10 +2086,23 @@ function wireRotationCard(panel, student, lastCompleted) {
     });
   }
 
+  panel.querySelectorAll("[data-wd-view]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeWorkoutId = btn.dataset.wdWk;
+      activeSessionId = btn.dataset.wdView;
+      sessionViewMode = "view";
+      focusExIdx = 0;
+      stopRestTimer();
+      saveUiState();
+      renderTreino();
+    });
+  });
+
   panel.querySelectorAll("[data-wd-open]").forEach((btn) => {
     btn.addEventListener("click", () => {
       activeWorkoutId = btn.dataset.wdWk;
       activeSessionId = btn.dataset.wdOpen;
+      sessionViewMode = "edit";
       focusExIdx = 0;
       stopRestTimer();
       saveUiState();
@@ -1987,6 +2136,19 @@ function wireRotationCard(panel, student, lastCompleted) {
     viewLastBtn.addEventListener("click", () => {
       activeWorkoutId = lastCompleted.workout.id;
       activeSessionId = lastCompleted.session.id;
+      sessionViewMode = "view";
+      focusExIdx = 0;
+      stopRestTimer();
+      saveUiState();
+      renderTreino();
+    });
+  }
+  const editLastBtn = panel.querySelector("#btnEditLastDone");
+  if (editLastBtn && lastCompleted) {
+    editLastBtn.addEventListener("click", () => {
+      activeWorkoutId = lastCompleted.workout.id;
+      activeSessionId = lastCompleted.session.id;
+      sessionViewMode = "edit";
       focusExIdx = 0;
       stopRestTimer();
       saveUiState();
@@ -2170,7 +2332,10 @@ function openHistoryModal(student) {
           </div>
           ${s.obs ? `<div class="hist-item-obs">${esc(s.obs)}</div>` : ""}
           <div class="hist-item-actions">
-            <button type="button" class="btn btn-soft btn-sm" data-hist-wk="${esc(workout.id)}" data-hist-open="${esc(s.id)}">${isCurrent ? "Já aberta" : "Abrir / Editar"}</button>
+            ${s.completed
+              ? `<button type="button" class="btn btn-soft btn-sm" data-hist-wk="${esc(workout.id)}" data-hist-view="${esc(s.id)}">Visualizar</button>
+                 <button type="button" class="btn btn-primary btn-sm" data-hist-wk="${esc(workout.id)}" data-hist-open="${esc(s.id)}">Editar</button>`
+              : `<button type="button" class="btn btn-primary btn-sm" data-hist-wk="${esc(workout.id)}" data-hist-open="${esc(s.id)}">${isCurrent ? "Já aberta" : "Abrir"}</button>`}
             <button type="button" class="btn btn-danger-soft btn-sm" data-hist-wk="${esc(workout.id)}" data-hist-del="${esc(s.id)}">Excluir</button>
           </div>
         </div>
@@ -2185,10 +2350,25 @@ function openHistoryModal(student) {
     `;
   }).join("");
 
+  body.querySelectorAll("[data-hist-view]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      activeWorkoutId = btn.dataset.histWk;
+      activeSessionId = btn.dataset.histView;
+      sessionViewMode = "view";
+      focusExIdx = 0;
+      stopRestTimer();
+      saveUiState();
+      modal.hidden = true;
+      renderTreino();
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    });
+  });
+
   body.querySelectorAll("[data-hist-open]").forEach((btn) => {
     btn.addEventListener("click", () => {
       activeWorkoutId = btn.dataset.histWk;
       activeSessionId = btn.dataset.histOpen;
+      sessionViewMode = "edit";
       focusExIdx = 0;
       stopRestTimer();
       saveUiState();
@@ -3037,6 +3217,18 @@ document.addEventListener("DOMContentLoaded", () => {
   document.querySelectorAll(".tab-panel").forEach((p) => {
     p.classList.toggle("active", p.id === `panel-${activeTab}`);
   });
+
+  // Não reabre automaticamente um treino já finalizado ao abrir o app
+  if (activeSessionId) {
+    const _initStu = getStudent();
+    const _initWk = _initStu?.workouts?.find((w) => w.id === activeWorkoutId);
+    const _initSes = _initWk?.sessions?.find((s) => s.id === activeSessionId);
+    if (!_initSes || _initSes.completed) {
+      activeSessionId = null;
+      sessionViewMode = "edit";
+      saveUiState();
+    }
+  }
 
   if (isOnlineMode) {
     showAuthGate();

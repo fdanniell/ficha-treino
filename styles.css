@@ -2357,3 +2357,139 @@ body.has-focus-footer .app-main {
     display: none !important;
   }
 }
+
+/* ==========================================================================
+   MODO VISUALIZAR (SOMENTE LEITURA) PARA TREINOS FINALIZADOS
+   ========================================================================== */
+
+.wdd-actions,
+.last-done-actions,
+.ro-head-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.readonly-session-card {
+  margin-top: 12px;
+}
+
+.ro-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ro-date {
+  font-size: 0.82rem;
+  font-weight: 600;
+  opacity: 0.85;
+}
+
+.ro-summary-bar {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  margin-bottom: 12px;
+  border-radius: 10px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
+
+.ro-summary-bar strong {
+  color: var(--text);
+}
+
+.ro-ex-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.ro-ex-item {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+}
+
+.ro-ex-item.is-skipped {
+  opacity: 0.72;
+}
+
+.ro-ex-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 6px;
+}
+
+.ro-ex-group {
+  display: block;
+  font-size: 0.68rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--brand-text);
+}
+
+.ro-sets-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
+.ro-set-chip {
+  font-size: 0.78rem;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.ro-set-chip strong {
+  color: var(--text);
+}
+
+.ro-set-chip.done {
+  border-color: rgba(34, 197, 94, 0.45);
+  background: var(--green-bg);
+  color: var(--green-txt);
+}
+
+.ro-ex-meta {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.ro-ex-meta strong {
+  color: var(--text);
+}
+
+.ro-ex-note {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.ro-obs-box {
+  margin-top: 12px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-alt);
+  border: 1px solid var(--border);
+  font-size: 0.82rem;
+  color: var(--text-muted);
+}
