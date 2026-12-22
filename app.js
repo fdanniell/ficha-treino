@@ -902,13 +902,52 @@ function computeExerciseLogStats(sets) {
   return { volume, maxKg, maxRepsAtMax, bestRm1, doneSets, hasHighRepsOver15 };
 }
 
+function getAllSortedSessionEntriesAsc(student) {
+  const entries = [];
+  (student?.workouts || []).forEach((w) => {
+    (w.sessions || []).forEach((s) => {
+      const stamp = `${String(s.date || "")}|${String(s.completedAt || s.startedAt || "")}`;
+      entries.push({ workout: w, session: s, stamp });
+    });
+  });
+  entries.sort((a, b) => a.stamp.localeCompare(b.stamp));
+  return entries;
+}
+
+function getLatestExerciseLog(student, exKey, beforeSession = null) {
+  const entries = getAllSortedSessionEntriesAsc(student);
+  let endIdx = entries.length - 1;
+  if (beforeSession) {
+    const idx = entries.findIndex((e) => e.session.id === beforeSession.id);
+    if (idx !== -1) {
+      endIdx = idx - 1;
+    } else {
+      const refStamp = `${String(beforeSession.date || "")}|${String(beforeSession.completedAt || beforeSession.startedAt || "")}`;
+      while (endIdx >= 0 && entries[endIdx].stamp >= refStamp) endIdx -= 1;
+    }
+  }
+  for (let i = endIdx; i >= 0; i--) {
+    const { workout: w, session: s } = entries[i];
+    if (s.skipped?.[exKey]?.skipped) continue;
+    const log = s.logs?.[exKey];
+    if (Array.isArray(log) && log.some((st) => num(st.kg) !== null || num(st.reps) !== null)) {
+      return { date: s.date, workoutId: w.id, workoutName: w.nome, sets: log, stats: computeExerciseLogStats(log) };
+    }
+  }
+  return null;
+}
+
 function getPreviousSessionLog(workout, currentSession, exKey) {
+  const student = getStudent();
+  if (student && Array.isArray(student.workouts)) {
+    return getLatestExerciseLog(student, exKey, currentSession);
+  }
   const sorted = getSortedSessions(workout);
   const idx = sorted.findIndex((s) => s.id === currentSession.id);
   for (let i = idx - 1; i >= 0; i--) {
     const log = sorted[i].logs?.[exKey];
     if (Array.isArray(log) && log.some((st) => num(st.kg) !== null || num(st.reps) !== null)) {
-      return { date: sorted[i].date, sets: log, stats: computeExerciseLogStats(log) };
+      return { date: sorted[i].date, workoutId: workout.id, workoutName: workout.nome, sets: log, stats: computeExerciseLogStats(log) };
     }
   }
   return null;
@@ -919,7 +958,12 @@ function getExercisePersonalRecord(workout, exKey) {
   let prReps = null;
   let prDate = null;
   let prRm1 = null;
-  (workout.sessions || []).forEach((s) => {
+  const student = getStudent();
+  const targetSessions = student && Array.isArray(student.workouts)
+    ? student.workouts.flatMap((w) => w.sessions || [])
+    : (workout?.sessions || []);
+  targetSessions.forEach((s) => {
+    if (s.skipped?.[exKey]?.skipped) return;
     const log = s.logs?.[exKey];
     if (!Array.isArray(log)) return;
     log.forEach((st) => {
@@ -1117,12 +1161,11 @@ function startNewSession(workout, copyPrev = true) {
     renderTreino();
     return;
   }
-  const sorted = getSortedSessions(workout);
-  const prev = sorted.length ? sorted[sorted.length - 1] : null;
   const logs = {};
   (workout.exercises || []).forEach((ex) => {
-    if (copyPrev && prev && Array.isArray(prev.logs?.[ex.key]) && prev.logs[ex.key].length) {
-      logs[ex.key] = prev.logs[ex.key].map((st) => ({
+    const prevGlobal = copyPrev ? getLatestExerciseLog(student, ex.key, null) : null;
+    if (prevGlobal && Array.isArray(prevGlobal.sets) && prevGlobal.sets.length) {
+      logs[ex.key] = prevGlobal.sets.map((st) => ({
         kg: st.kg ?? "",
         reps: st.reps ?? "",
         done: false,
@@ -1587,7 +1630,10 @@ function renderTreino() {
       ex.obs ? `Obs.: <strong>${esc(ex.obs)}</strong>` : "",
     ].filter(Boolean).join(" · ");
 
-    const prevDateLabel = prev ? `Último (${fmtDateShort(prev.date)})` : "Último treino";
+    const prevFromOther = prev && prev.workoutId && prev.workoutId !== workout.id && prev.workoutName;
+    const prevDateLabel = prev
+      ? `Último (${prevFromOther ? `${esc(prev.workoutName)} · ` : ""}${fmtDateShort(prev.date)})`
+      : "Último treino";
 
     const setsRows = sets.map((st, idx) => {
       const prevSet = prev?.sets?.[idx];
@@ -2475,7 +2521,7 @@ function openExFeedbackModal(student, workout, session, ex, nextEx) {
   title.textContent = ex.nome;
   body.innerHTML = `
     <div style="font-size:0.78rem;color:var(--text-muted)">
-      ${prev ? `Comparado com <strong>${fmtDateBR(prev.date)}</strong>` : "Primeiro registro deste exercício"}
+      ${prev ? `Comparado com <strong>${fmtDateBR(prev.date)}</strong>${prev.workoutId && prev.workoutId !== workout.id && prev.workoutName ? ` (${esc(prev.workoutName)})` : ""}` : "Primeiro registro deste exercício"}
     </div>
     <div class="delta-grid">
       <div class="delta-box">
@@ -2962,9 +3008,15 @@ function renderProgressao() {
   const avgVol = sessions.length ? totalSessionVol / sessions.length : 0;
   const avgPse = pseCount ? pseSum / pseCount : null;
 
+  const globalSessionsAsc = getAllSortedSessionEntriesAsc(student).map((e) => e.session);
+  const globalRangeSessions = filterSessionsByRange(globalSessionsAsc, progressRange);
+  const globalFilteredSessions = progressStatusFilter === "completed"
+    ? globalRangeSessions.filter((s) => Boolean(s.completed))
+    : globalRangeSessions;
+
   let improvedCount = 0;
   const exBlocksData = exercises.map((ex, idx) => {
-    const points = sessions
+    const points = globalFilteredSessions
       .map((s) => {
         const skipped = Boolean(s.skipped?.[ex.key]?.skipped);
         const skipReason = s.skipped?.[ex.key]?.reason || "";
